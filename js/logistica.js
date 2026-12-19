@@ -168,7 +168,6 @@ function obtenerIglesiasFiltradas() {
 
 function onCambioFiltroZona() {
     actualizarEtiquetaAlcance();
-    renderKPIs();
     renderTablaLogistica();
 }
 
@@ -323,7 +322,7 @@ async function quitarConfirmacion(id) {
 }
 
 function renderKPIs() {
-    const base = obtenerIglesiasFiltradas();
+    const base = logIglesias;
     const esperadas = base.length;
     const confirmadas = base.filter(i => i.llegada_confirmada).length;
     const pendientes = esperadas - confirmadas;
@@ -332,12 +331,18 @@ function renderKPIs() {
         .filter(i => i.llegada_confirmada)
         .reduce((acc, i) => acc + (i.cajas_balanceadas ?? (i.ninos || []).length), 0);
 
+    const etiqueta = coordinadorActivo === 'david'
+        ? 'David · General'
+        : coordinadorActivo === 'israel'
+            ? 'Israel · General'
+            : 'Todas las zonas';
+
     document.getElementById('log-kpis').innerHTML = `
-        <div class="col-6 col-lg"><div class="card bg-primary text-white p-3 rounded-4 h-100"><h6>Esperadas</h6><p class="h3 fw-bold mb-0">${esperadas}</p></div></div>
-        <div class="col-6 col-lg"><div class="card bg-success text-white p-3 rounded-4 h-100"><h6>Confirmadas</h6><p class="h3 fw-bold mb-0">${confirmadas}</p></div></div>
-        <div class="col-6 col-lg"><div class="card bg-danger text-white p-3 rounded-4 h-100"><h6>Pendientes</h6><p class="h3 fw-bold mb-0">${pendientes}</p></div></div>
-        <div class="col-6 col-lg"><div class="card bg-info text-dark p-3 rounded-4 h-100"><h6>Cajitas Aprox.</h6><p class="h3 fw-bold mb-0">${cajitasAprox}</p></div></div>
-        <div class="col-12 col-lg"><div class="card bg-warning text-dark p-3 rounded-4 h-100"><h6>Cajas Confirmadas</h6><p class="h3 fw-bold mb-0">${cajasConfirmadas}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-primary text-white p-3 rounded-4 h-100"><div class="d-flex justify-content-between align-items-center mb-1"><h6 class="mb-0">Esperadas</h6><small class="opacity-75">${etiqueta}</small></div><p class="h3 fw-bold mb-0">${esperadas}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-success text-white p-3 rounded-4 h-100"><div class="d-flex justify-content-between align-items-center mb-1"><h6 class="mb-0">Confirmadas</h6><small class="opacity-75">${etiqueta}</small></div><p class="h3 fw-bold mb-0">${confirmadas}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-danger text-white p-3 rounded-4 h-100"><div class="d-flex justify-content-between align-items-center mb-1"><h6 class="mb-0">Pendientes</h6><small class="opacity-75">${etiqueta}</small></div><p class="h3 fw-bold mb-0">${pendientes}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-info text-dark p-3 rounded-4 h-100"><div class="d-flex justify-content-between align-items-center mb-1"><h6 class="mb-0">Cajitas Aprox.</h6><small class="opacity-75">${etiqueta}</small></div><p class="h3 fw-bold mb-0">${cajitasAprox}</p></div></div>
+        <div class="col-12 col-lg"><div class="card bg-warning text-dark p-3 rounded-4 h-100"><div class="d-flex justify-content-between align-items-center mb-1"><h6 class="mb-0">Cajas Confirmadas</h6><small class="opacity-75">${etiqueta}</small></div><p class="h3 fw-bold mb-0">${cajasConfirmadas}</p></div></div>
     `;
 }
 
