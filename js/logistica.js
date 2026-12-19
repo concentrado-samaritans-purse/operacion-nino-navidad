@@ -475,7 +475,6 @@ function abrirModalQR(id) {
         const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
         const file = new File([blob], `QR_${ig.id}.png`, { type: 'image/png' });
 
-        // En móviles/navegadores compatibles, permite adjuntar la imagen directo a WhatsApp
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
             try {
                 await navigator.share({
@@ -485,7 +484,7 @@ function abrirModalQR(id) {
                 });
                 return;
             } catch (_) {
-                // Si el usuario cancela, continuamos con descarga + wa.me
+                // Respaldo con descarga + wa.me
             }
         }
 
@@ -499,6 +498,17 @@ function abrirModalQR(id) {
     };
 
     new bootstrap.Modal(document.getElementById('modalQR')).show();
+}
+
+function normalizarGenero(genero) {
+    const g = normalizarBusqueda(genero);
+    if (g.startsWith('nin') && g.endsWith('a')) return 'nina';
+    if (g.startsWith('nin') && g.endsWith('o')) return 'nino';
+    return g;
+}
+
+function normalizarRango(rango) {
+    return String(rango || '').replace(/\s+/g, '').trim();
 }
 
 async function renderVistaPublicaQR(iglesiaId) {
@@ -519,28 +529,80 @@ async function renderVistaPublicaQR(iglesiaId) {
     }
 
     const ninos = ig.ninos || [];
+    const conteo = {
+        ninas: { '2-4': 0, '5-9': 0, '10-14': 0 },
+        ninos: { '2-4': 0, '5-9': 0, '10-14': 0 }
+    };
+
+    ninos.forEach(n => {
+        const g = normalizarGenero(n.genero);
+        const r = normalizarRango(n.rango_edad);
+        if (g === 'nina' && conteo.ninas[r] !== undefined) conteo.ninas[r]++;
+        if (g === 'nino' && conteo.ninos[r] !== undefined) conteo.ninos[r]++;
+    });
+
+    const totNinas = conteo.ninas['2-4'] + conteo.ninas['5-9'] + conteo.ninas['10-14'];
+    const totNinos = conteo.ninos['2-4'] + conteo.ninos['5-9'] + conteo.ninos['10-14'];
+    const tot24 = conteo.ninas['2-4'] + conteo.ninos['2-4'];
+    const tot59 = conteo.ninas['5-9'] + conteo.ninos['5-9'];
+    const tot1014 = conteo.ninas['10-14'] + conteo.ninos['10-14'];
     const pedido = ninos.length;
     const bal = ig.cajas_balanceadas ?? pedido;
-    const n24 = ninos.filter(n => n.rango_edad === '2-4').length;
-    const n59 = ninos.filter(n => n.rango_edad === '5-9').length;
-    const n1014 = ninos.filter(n => n.rango_edad === '10-14').length;
 
     box.innerHTML = `
         <div class="text-center mb-3">
             <img src="img/logo.jpg" class="rounded-circle logo-inicio mb-2" onerror="this.style.display='none'">
-            <h3 class="text-title-green h5 mb-0">Resumen de Concentrado y Balanceo</h3>
+            <h3 class="text-title-green h4 fw-bold mb-0">Resumen de Concentrado y Balanceo</h3>
         </div>
-        <p class="mb-1"><strong>Iglesia:</strong> ${sanitizarTexto(ig.nombre_iglesia)}</p>
-        <p class="mb-1"><strong>Zona:</strong> ${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</p>
-        <p class="mb-1"><strong>Pastor:</strong> ${sanitizarTexto(ig.nombre_pastor)}</p>
-        <p class="mb-1"><strong>Teléfono:</strong> ${sanitizarTexto(ig.telefono || '')}</p>
-        <p class="mb-3"><strong>Municipio:</strong> ${sanitizarTexto(ig.municipio_estado || '')}</p>
+        <p class="mb-1 fs-5"><strong>Iglesia:</strong> ${sanitizarTexto(ig.nombre_iglesia)}</p>
+        <p class="mb-1 fs-5"><strong>Zona:</strong> ${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</p>
+        <p class="mb-1 fs-5"><strong>Pastor:</strong> ${sanitizarTexto(ig.nombre_pastor)}</p>
+        <p class="mb-1 fs-5"><strong>Teléfono:</strong> ${sanitizarTexto(ig.telefono || '')}</p>
+        <p class="mb-3 fs-5"><strong>Municipio:</strong> ${sanitizarTexto(ig.municipio_estado || '')}</p>
+
+        <div class="table-responsive mb-3">
+            <table class="table table-bordered text-center align-middle mb-0 bg-white">
+                <thead class="table-light">
+                    <tr>
+                        <th class="fw-bold">EDAD</th>
+                        <th class="fw-bold">2-4</th>
+                        <th class="fw-bold">5-9</th>
+                        <th class="fw-bold">10-14</th>
+                        <th class="fw-bold">TOT</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="fw-bold">NIÑAS</td>
+                        <td>${conteo.ninas['2-4']}</td>
+                        <td>${conteo.ninas['5-9']}</td>
+                        <td>${conteo.ninas['10-14']}</td>
+                        <td class="fw-bold">${totNinas}</td>
+                    </tr>
+                    <tr>
+                        <td class="fw-bold">NIÑOS</td>
+                        <td>${conteo.ninos['2-4']}</td>
+                        <td>${conteo.ninos['5-9']}</td>
+                        <td>${conteo.ninos['10-14']}</td>
+                        <td class="fw-bold">${totNinos}</td>
+                    </tr>
+                    <tr>
+                        <td class="fw-bold">TOTAL</td>
+                        <td class="fw-bold">${tot24}</td>
+                        <td class="fw-bold">${tot59}</td>
+                        <td class="fw-bold">${tot1014}</td>
+                        <td class="fw-bold">${pedido}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
         <div class="p-3 bg-light rounded border mb-3">
-            <div><strong>Concentrado original:</strong> ${pedido} (2-4: ${n24}, 5-9: ${n59}, 10-14: ${n1014})</div>
+            <div><strong>Concentrado original:</strong> ${pedido} (2-4: ${tot24}, 5-9: ${tot59}, 10-14: ${tot1014})</div>
             <div class="mt-1"><strong>Balanceo asignado:</strong> <span class="badge bg-success">${bal} cajas</span></div>
             <div class="mt-1"><strong>Llegada:</strong> ${ig.llegada_confirmada ? 'Confirmada' : 'Pendiente'}</div>
         </div>
         ${ig.evidencia_url ? `<img src="${ig.evidencia_url}" class="img-fluid rounded mb-3" alt="Evidencia">` : ''}
-        <a href="logistica.html" class="btn btn-dark w-100 fw-bold">Ir al Panel de Logística</a>
+        <a href="logistica.html" class="btn btn-dark w-100 fw-bold py-2">Ir al Panel de Logística</a>
     `;
 }
