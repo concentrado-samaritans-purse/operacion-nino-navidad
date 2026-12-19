@@ -1,4 +1,3 @@
-let logZonaId = null;
 let logIglesias = [];
 let iglesiaLlegadaId = null;
 let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta }
@@ -12,26 +11,32 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
     }
 
-    const sel = document.getElementById('log-zona');
-    if (sel && typeof ZONAS_CATALOGO !== 'undefined') {
-        sel.innerHTML = ZONAS_CATALOGO.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
+    const selZona = document.getElementById('log-filtro-zona');
+    if (selZona && typeof ZONAS_CATALOGO !== 'undefined') {
+        selZona.innerHTML =
+            '<option value="todas">-- Todas las zonas --</option>' +
+            ZONAS_CATALOGO.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
     }
 });
 
-async function loginLogistica() {
-    const zonaId = parseInt(document.getElementById('log-zona').value, 10);
-    const pass = document.getElementById('log-pass').value.trim();
-    const zonaCat = ZONAS_CATALOGO.find(z => z.id === zonaId);
+function nombreZonaPorId(zonaId) {
+    const z = (typeof ZONAS_CATALOGO !== 'undefined')
+        ? ZONAS_CATALOGO.find(item => item.id === Number(zonaId))
+        : null;
+    return z ? z.nombre : `Zona ${zonaId}`;
+}
 
-    if (pass !== MASTER_ADMIN_PASS && zonaCat?.pass !== pass) {
+async function loginLogistica() {
+    const pass = document.getElementById('log-pass').value.trim();
+    const passesZonas = (typeof ZONAS_CATALOGO !== 'undefined') ? ZONAS_CATALOGO.map(z => z.pass) : [];
+
+    if (pass !== MASTER_ADMIN_PASS && !passesZonas.includes(pass)) {
         alert('Contraseña incorrecta.');
         return;
     }
 
-    logZonaId = zonaId;
     document.getElementById('log-login').classList.add('d-none');
     document.getElementById('log-panel').classList.remove('d-none');
-    document.getElementById('log-zona-activa').textContent = `Zona activa: ${zonaCat ? zonaCat.nombre : zonaId}`;
     await cargarDatosLogistica();
 }
 
@@ -39,7 +44,6 @@ async function cargarDatosLogistica() {
     const { data, error } = await _supabase
         .from('iglesias')
         .select('*, ninos(*)')
-        .eq('zona_id', logZonaId)
         .order('nombre_iglesia', { ascending: true });
 
     if (error) {
@@ -48,18 +52,16 @@ async function cargarDatosLogistica() {
     }
 
     logIglesias = data || [];
+    sincronizarBalanceoDesdeBD();
+    renderKPIs();
+    renderTablaLogistica();
+}
+
+function sincronizarBalanceoDesdeBD() {
     balanceoCalculado.clear();
-
-    let totalPedido = 0;
-    let totalGuardado = 0;
-    let tieneGuardado = false;
-
     logIglesias.forEach(ig => {
         const pedido = (ig.ninos || []).length;
-        totalPedido += pedido;
         if (typeof ig.cajas_balanceadas === 'number' && ig.cajas_balanceadas !== null) {
-            tieneGuardado = true;
-            totalGuardado += ig.cajas_balanceadas;
             balanceoCalculado.set(ig.id, {
                 pedido,
                 balanceado: ig.cajas_balanceadas,
@@ -67,13 +69,34 @@ async function cargarDatosLogistica() {
             });
         }
     });
+}
 
-    if (tieneGuardado) {
-        document.getElementById('input-total-camion').value = totalGuardado;
-        actualizarResumenBalanceo(totalPedido, totalGuardado);
-    }
+function obtenerIglesiasFiltradas() {
+    const q = normalizarBusqueda(document.getElementById('log-buscar')?.value || '');
+    const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
+    const estado = document.getElementById('log-filtro-estado')?.value || 'todos';
 
-    renderKPIs();
+    return logIglesias.filter(ig => {
+        if (zonaFiltro !== 'todas' && Number(ig.zona_id) !== Number(zonaFiltro)) {
+            return false;
+        }
+        const matchTexto =
+            normalizarBusqueda(ig.nombre_iglesia).includes(q) ||
+            normalizarBusqueda(ig.nombre_pastor).includes(q) ||
+            normalizarBusqueda(nombreZonaPorId(ig.zona_id)).includes(q);
+        if (!matchTexto) return false;
+        if (estado === 'confirmadas') return !!ig.llegada_confirmada;
+        if (estado === 'pendientes') return !ig.llegada_confirmada;
+        return true;
+    });
+}
+
+function onCambioFiltroZona() {
+    const zonaFiltro = document.getElementById('log-filtro-zona').value;
+    document.getElementById('log-alcance-activo').textContent =
+        zonaFiltro === 'todas'
+            ? 'Mostrando todas las zonas juntas'
+            : `Zona filtrada: ${nombreZonaPorId(zonaFiltro)}`;
     renderTablaLogistica();
 }
 
@@ -117,60 +140,116 @@ function aplicarBalanceoCamion() {
         return;
     }
 
-    const totalPedido = logIglesias.reduce((acc, ig) => acc + (ig.ninos || []).length, 0);
-    const resultado = calcularRepartoProporcional(logIglesias, totalCamion);
+    const objetivo = obtenerIglesiasFiltradas();
+    if (objetivo.length === 0) {
+        alert('No hay iglesias en el filtro actual para balancear.');
+        return;
+    }
 
-    balanceoCalculado.clear();
+    const totalPedido = objetivo.reduce((acc, ig) => acc + (ig.ninos || []).length, 0);
+    const resultado = calcularRepartoProporcional(objetivo, totalCamion);
+
     resultado.forEach(r => balanceoCalculado.set(r.id, r));
-
-    actualizarResumenBalanceo(totalPedido, totalCamion);
+    actualizarResumenBalanceo(totalPedido, totalCamion, objetivo.length);
     renderTablaLogistica();
 }
 
-function actualizarResumenBalanceo(totalPedido, totalCamion) {
+function actualizarResumenBalanceo(totalPedido, totalCamion, cantidadIglesias) {
     const diff = totalCamion - totalPedido;
     const textoDiff = diff === 0
         ? 'Conteo exacto (0 diferencia)'
         : diff < 0
-            ? `Faltan ${Math.abs(diff)} cajas (se restó proporcionalmente a las iglesias)`
-            : `Sobran ${diff} cajas (se sumó proporcionalmente a las iglesias)`;
+            ? `Faltan ${Math.abs(diff)} cajas (se restó proporcionalmente)`
+            : `Sobran ${diff} cajas (se sumó proporcionalmente)`;
 
     document.getElementById('log-resumen-balanceo').innerHTML =
-        `<strong>Pedido total:</strong> ${totalPedido} cajas | <strong>Camión:</strong> ${totalCamion} cajas | <strong>Estado:</strong> ${textoDiff}`;
+        `<strong>Iglesias en cálculo:</strong> ${cantidadIglesias} | <strong>Pedido:</strong> ${totalPedido} | <strong>Camión:</strong> ${totalCamion} | <strong>Estado:</strong> ${textoDiff}`;
 }
 
 async function guardarBalanceoEnBD() {
-    if (balanceoCalculado.size === 0) {
-        alert('Primero calcula el balanceo.');
+    const objetivo = obtenerIglesiasFiltradas();
+    const registros = objetivo
+        .filter(ig => balanceoCalculado.has(ig.id))
+        .map(ig => ({ id: ig.id, ...balanceoCalculado.get(ig.id) }));
+
+    if (registros.length === 0) {
+        alert('Primero calcula un balanceo.');
         return;
     }
 
     try {
-        for (const [iglesiaId, r] of balanceoCalculado.entries()) {
+        for (const r of registros) {
             const { error } = await _supabase
                 .from('iglesias')
                 .update({
                     cajas_balanceadas: r.balanceado,
                     ajuste_cajas: r.delta
                 })
-                .eq('id', iglesiaId);
+                .eq('id', r.id);
             if (error) throw error;
         }
-
-        const totalPedido = logIglesias.reduce((acc, ig) => acc + (ig.ninos || []).length, 0);
-        const totalCamion = parseInt(document.getElementById('input-total-camion').value, 10) || 0;
-
-        await _supabase.from('balanceos_zona').insert([{
-            zona_id: logZonaId,
-            total_solicitado: totalPedido,
-            total_camion: totalCamion,
-            diferencia: totalCamion - totalPedido
-        }]);
 
         alert('Balanceo guardado en Supabase.');
         await cargarDatosLogistica();
     } catch (err) {
         alert('Error al guardar balanceo: ' + err.message);
+    }
+}
+
+async function borrarBalanceoAnterior() {
+    const objetivo = obtenerIglesiasFiltradas();
+    if (objetivo.length === 0) return;
+
+    const zonaFiltro = document.getElementById('log-filtro-zona').value;
+    const alcance = zonaFiltro === 'todas' ? 'TODAS las zonas' : `la zona ${nombreZonaPorId(zonaFiltro)}`;
+
+    if (!confirm(`¿Borrar el balanceo guardado en la base de datos para ${alcance} y poder calcular uno nuevo?`)) {
+        return;
+    }
+
+    try {
+        const ids = objetivo.map(ig => ig.id);
+        const { error } = await _supabase
+            .from('iglesias')
+            .update({
+                cajas_balanceadas: null,
+                ajuste_cajas: 0
+            })
+            .in('id', ids);
+
+        if (error) throw error;
+
+        document.getElementById('input-total-camion').value = '';
+        document.getElementById('log-resumen-balanceo').textContent =
+            'Balanceo anterior eliminado. Ingresa el nuevo conteo del camión para calcular.';
+
+        await cargarDatosLogistica();
+    } catch (err) {
+        alert('Error al borrar balanceo: ' + err.message);
+    }
+}
+
+async function quitarConfirmacion(id) {
+    const ig = logIglesias.find(x => x.id === id);
+    if (!ig) return;
+
+    if (!confirm(`¿Quitar el estado de Confirmada a "${ig.nombre_iglesia}"?`)) {
+        return;
+    }
+
+    try {
+        const { error } = await _supabase
+            .from('iglesias')
+            .update({
+                llegada_confirmada: false,
+                fecha_llegada: null
+            })
+            .eq('id', id);
+
+        if (error) throw error;
+        await cargarDatosLogistica();
+    } catch (err) {
+        alert('Error al quitar confirmación: ' + err.message);
     }
 }
 
@@ -191,18 +270,8 @@ function renderKPIs() {
 }
 
 function renderTablaLogistica() {
-    const q = normalizarBusqueda(document.getElementById('log-buscar')?.value || '');
-    const estado = document.getElementById('log-filtro-estado')?.value || 'todos';
+    const filtradas = obtenerIglesiasFiltradas();
     const tbody = document.getElementById('log-tbody');
-
-    const filtradas = logIglesias.filter(ig => {
-        const matchTexto = normalizarBusqueda(ig.nombre_iglesia).includes(q) ||
-            normalizarBusqueda(ig.nombre_pastor).includes(q);
-        if (!matchTexto) return false;
-        if (estado === 'confirmadas') return !!ig.llegada_confirmada;
-        if (estado === 'pendientes') return !ig.llegada_confirmada;
-        return true;
-    });
 
     tbody.innerHTML = filtradas.map((ig, idx) => {
         const pedido = (ig.ninos || []).length;
@@ -223,16 +292,24 @@ function renderTablaLogistica() {
             ? `<a href="${ig.evidencia_url}" target="_blank" class="btn btn-sm btn-outline-success">Ver foto</a>`
             : `<span class="text-muted small">Sin foto</span>`;
 
+        const botonEstado = ig.llegada_confirmada
+            ? `<button onclick="quitarConfirmacion(${ig.id})" class="btn btn-sm btn-outline-danger me-1">Quitar Confirmación</button>`
+            : `<button onclick="abrirModalLlegada(${ig.id})" class="btn btn-sm btn-success me-1">Check-in</button>`;
+
         return `
             <tr>
                 <td>${idx + 1}</td>
-                <td><strong>${sanitizarTexto(ig.nombre_iglesia)}</strong><div class="small text-muted">${sanitizarTexto(ig.nombre_pastor)} · ${sanitizarTexto(ig.telefono || '')}</div></td>
+                <td>
+                    <strong>${sanitizarTexto(ig.nombre_iglesia)}</strong>
+                    <span class="badge bg-dark ms-1">${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</span>
+                    <div class="small text-muted">${sanitizarTexto(ig.nombre_pastor)} · ${sanitizarTexto(ig.telefono || '')}</div>
+                </td>
                 <td class="text-center fw-bold">${pedido}</td>
                 <td class="text-center fw-bold">${bal} ${badgeDelta}</td>
                 <td class="text-center">${estadoHtml}</td>
                 <td class="text-center">${evidenciaHtml}</td>
                 <td class="text-center text-nowrap">
-                    <button onclick="abrirModalLlegada(${ig.id})" class="btn btn-sm btn-success me-1">Check-in</button>
+                    ${botonEstado}
                     <button onclick="abrirModalQR(${ig.id})" class="btn btn-sm btn-dark">QR</button>
                 </td>
             </tr>
@@ -264,7 +341,7 @@ async function guardarConfirmacionLlegada() {
 
         if (file) {
             const ext = file.name.split('.').pop() || 'jpg';
-            const path = `zona_${logZonaId}/iglesia_${ig.id}_${Date.now()}.${ext}`;
+            const path = `zona_${ig.zona_id}/iglesia_${ig.id}_${Date.now()}.${ext}`;
             const { error: upErr } = await _supabase.storage
                 .from('evidencias-entrega')
                 .upload(path, file, { upsert: true });
@@ -312,11 +389,11 @@ function abrirModalQR(id) {
     const body = document.getElementById('qr-modal-body');
     body.innerHTML = `
         <p class="mb-1"><strong>Iglesia:</strong> ${sanitizarTexto(ig.nombre_iglesia)}</p>
+        <p class="mb-1"><strong>Zona:</strong> ${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</p>
         <p class="mb-1"><strong>Pastor:</strong> ${sanitizarTexto(ig.nombre_pastor)}</p>
         <p class="mb-1"><strong>Concentrado pedido:</strong> ${pedido} cajas</p>
         <p class="mb-3"><strong>Nuevo balanceo:</strong> <span class="badge bg-success fs-6">${bal} cajas</span></p>
         <div id="qr-canvas" class="d-flex justify-content-center my-3"></div>
-        <div class="small text-break text-muted">${urlQR}</div>
     `;
 
     new QRCode(document.getElementById('qr-canvas'), {
@@ -327,7 +404,7 @@ function abrirModalQR(id) {
 
     const msg = encodeURIComponent(
         `¡Dios le bendiga Pastor ${ig.nombre_pastor}!\n` +
-        `Pase QR de entrega - ${ig.nombre_iglesia}\n` +
+        `Pase QR de entrega - ${ig.nombre_iglesia} (${nombreZonaPorId(ig.zona_id)})\n` +
         `Concentrado: ${pedido} cajas | Balanceo actual: ${bal} cajas\n` +
         `Ver detalle / QR: ${urlQR}`
     );
@@ -372,6 +449,7 @@ async function renderVistaPublicaQR(iglesiaId) {
             <h3 class="text-title-green h5 mb-0">Resumen de Concentrado y Balanceo</h3>
         </div>
         <p class="mb-1"><strong>Iglesia:</strong> ${sanitizarTexto(ig.nombre_iglesia)}</p>
+        <p class="mb-1"><strong>Zona:</strong> ${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</p>
         <p class="mb-1"><strong>Pastor:</strong> ${sanitizarTexto(ig.nombre_pastor)}</p>
         <p class="mb-1"><strong>Teléfono:</strong> ${sanitizarTexto(ig.telefono || '')}</p>
         <p class="mb-3"><strong>Municipio:</strong> ${sanitizarTexto(ig.municipio_estado || '')}</p>
