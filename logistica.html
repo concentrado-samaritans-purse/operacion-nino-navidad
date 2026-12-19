@@ -41,6 +41,9 @@
         <section id="log-panel" class="d-none">
             <div class="row g-3 mb-4" id="log-kpis"></div>
 
+            <!-- Resumen comparativo David vs Israel -->
+            <div class="row g-3 mb-4" id="log-resumen-responsables"></div>
+
             <!-- Zona de Balanceo de Camión -->
             <div class="card-custom p-4 mb-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -72,10 +75,17 @@
             <!-- Tabla de Check-in, Evidencia y QR -->
             <div class="card-custom p-4">
                 <div class="row g-2 mb-3">
-                    <div class="col-md-5">
+                    <div class="col-md-3">
                         <input type="text" id="log-buscar" oninput="renderTablaLogistica()" class="form-control" placeholder="Buscar iglesia o pastor...">
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
+                        <select id="log-filtro-responsable" onchange="onCambioFiltroResponsable()" class="form-select">
+                            <option value="todos">-- Todos (David e Israel) --</option>
+                            <option value="david">David (5 zonas)</option>
+                            <option value="israel">Israel (6 zonas)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
                         <select id="log-filtro-zona" onchange="onCambioFiltroZona()" class="form-select">
                             <option value="todas">-- Todas las zonas --</option>
                         </select>
