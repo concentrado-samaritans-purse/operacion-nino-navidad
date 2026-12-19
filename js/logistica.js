@@ -1,17 +1,12 @@
-let logIglesias = [];
-let iglesiaLlegadaId = null;
-let iglesiaQRActual = null;
-let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta }
-
-const ZONAS_RESPONSABLES = {
+const COORDINADORES_ZONAS = {
     david: [
         'san andres',
-        'carlos a. carrillo',
+        'carlos a carrillo',
         'carrillo',
         'sayula',
         'cosamaloapan',
-        'cd. aleman',
-        'cd aleman'
+        'cd aleman',
+        'ciudad aleman'
     ],
     israel: [
         'tezonapa',
@@ -23,63 +18,29 @@ const ZONAS_RESPONSABLES = {
     ]
 };
 
+let coordinadorActivo = 'general';
+let logIglesias = [];
+let iglesiaLlegadaId = null;
+let iglesiaQRActual = null;
+let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta }
+
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const iglesiaIdParam = params.get('iglesiaId');
 
     if (iglesiaIdParam) {
         await renderVistaPublicaQR(iglesiaIdParam);
-        return;
     }
-
-    poblarSelectZonas();
 });
 
 function normalizarZona(texto) {
     return String(texto || '')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\./g, '')
         .toLowerCase()
         .replace(/\s+/g, ' ')
         .trim();
-}
-
-function obtenerResponsableZona(zonaId) {
-    const zNorm = normalizarZona(nombreZonaPorId(zonaId));
-    if (ZONAS_RESPONSABLES.david.some(item => zNorm.includes(item))) {
-        return 'david';
-    }
-    if (ZONAS_RESPONSABLES.israel.some(item => zNorm.includes(item))) {
-        return 'israel';
-    }
-    return 'otra';
-}
-
-function etiquetaResponsable(responsable) {
-    if (responsable === 'david') return 'David';
-    if (responsable === 'israel') return 'Israel';
-    return 'Sin asignar';
-}
-
-function poblarSelectZonas(responsableFiltro = 'todos') {
-    const selZona = document.getElementById('log-filtro-zona');
-    if (!selZona || typeof ZONAS_CATALOGO === 'undefined') return;
-
-    const prev = selZona.value;
-    const zonasDisponibles = ZONAS_CATALOGO.filter(z => {
-        if (responsableFiltro === 'todos') return true;
-        return obtenerResponsableZona(z.id) === responsableFiltro;
-    });
-
-    selZona.innerHTML =
-        '<option value="todas">-- Todas las zonas --</option>' +
-        zonasDisponibles.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
-
-    if ([...selZona.options].some(opt => opt.value === prev)) {
-        selZona.value = prev;
-    } else {
-        selZona.value = 'todas';
-    }
 }
 
 function nombreZonaPorId(zonaId) {
@@ -89,18 +50,68 @@ function nombreZonaPorId(zonaId) {
     return z ? z.nombre : `Zona ${zonaId}`;
 }
 
-async function loginLogistica() {
-    const pass = document.getElementById('log-pass').value.trim();
-    const passesZonas = (typeof ZONAS_CATALOGO !== 'undefined') ? ZONAS_CATALOGO.map(z => z.pass) : [];
+function zonaPerteneceACoordinador(zonaId, coordinador = coordinadorActivo) {
+    if (coordinador === 'general') return true;
+    const permitidas = COORDINADORES_ZONAS[coordinador] || [];
+    const nombreNorm = normalizarZona(nombreZonaPorId(zonaId));
+    return permitidas.some(z => nombreNorm === z || nombreNorm.includes(z));
+}
 
-    if (pass !== MASTER_ADMIN_PASS && !passesZonas.includes(pass)) {
+function poblarFiltroZonasCoordinador() {
+    const selZona = document.getElementById('log-filtro-zona');
+    if (!selZona || typeof ZONAS_CATALOGO === 'undefined') return;
+
+    const zonasDisponibles = ZONAS_CATALOGO.filter(z => zonaPerteneceACoordinador(z.id, coordinadorActivo));
+    selZona.innerHTML =
+        '<option value="todas">-- Todas mis zonas --</option>' +
+        zonasDisponibles.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
+}
+
+function validarPasswordCoordinador(coordinador, pass) {
+    if (!pass) return false;
+    if (typeof MASTER_ADMIN_PASS !== 'undefined' && pass === MASTER_ADMIN_PASS) return true;
+
+    const customPasses = (typeof COORDINADORES_PASS !== 'undefined') ? COORDINADORES_PASS : {};
+    if (coordinador !== 'general' && customPasses[coordinador] && pass === customPasses[coordinador]) {
+        return true;
+    }
+
+    const passesZonas = (typeof ZONAS_CATALOGO !== 'undefined') ? ZONAS_CATALOGO.map(z => z.pass) : [];
+    return passesZonas.includes(pass);
+}
+
+async function loginLogistica() {
+    const coordinador = document.getElementById('log-coordinador').value;
+    const pass = document.getElementById('log-pass').value.trim();
+
+    if (!validarPasswordCoordinador(coordinador, pass)) {
         alert('Contraseña incorrecta.');
         return;
     }
 
+    coordinadorActivo = coordinador;
+    poblarFiltroZonasCoordinador();
+
     document.getElementById('log-login').classList.add('d-none');
     document.getElementById('log-panel').classList.remove('d-none');
+    actualizarEtiquetaAlcance();
     await cargarDatosLogistica();
+}
+
+function actualizarEtiquetaAlcance() {
+    const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
+    const coordLabel = coordinadorActivo === 'david'
+        ? 'David'
+        : coordinadorActivo === 'israel'
+            ? 'Israel'
+            : 'General (Todas las zonas)';
+
+    const zonaLabel = zonaFiltro === 'todas'
+        ? 'Todas sus zonas asignadas'
+        : nombreZonaPorId(zonaFiltro);
+
+    document.getElementById('log-alcance-activo').textContent =
+        `Coordinador: ${coordLabel} · Alcance: ${zonaLabel}`;
 }
 
 async function cargarDatosLogistica() {
@@ -114,9 +125,8 @@ async function cargarDatosLogistica() {
         return;
     }
 
-    logIglesias = data || [];
+    logIglesias = (data || []).filter(ig => zonaPerteneceACoordinador(ig.zona_id, coordinadorActivo));
     sincronizarBalanceoDesdeBD();
-    renderResumenResponsables();
     renderKPIs();
     renderTablaLogistica();
 }
@@ -137,52 +147,27 @@ function sincronizarBalanceoDesdeBD() {
 
 function obtenerIglesiasFiltradas() {
     const q = normalizarBusqueda(document.getElementById('log-buscar')?.value || '');
-    const respFiltro = document.getElementById('log-filtro-responsable')?.value || 'todos';
     const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
     const estado = document.getElementById('log-filtro-estado')?.value || 'todos';
 
     return logIglesias.filter(ig => {
-        const resp = obtenerResponsableZona(ig.zona_id);
-        if (respFiltro !== 'todos' && resp !== respFiltro) {
-            return false;
-        }
-        if (zonaFiltro !== 'todas' && Number(ig.zona_id) !== Number(zonaFiltro)) {
-            return false;
-        }
+        if (!zonaPerteneceACoordinador(ig.zona_id, coordinadorActivo)) return false;
+        if (zonaFiltro !== 'todas' && Number(ig.zona_id) !== Number(zonaFiltro)) return false;
+
         const matchTexto =
             normalizarBusqueda(ig.nombre_iglesia).includes(q) ||
             normalizarBusqueda(ig.nombre_pastor).includes(q) ||
             normalizarBusqueda(nombreZonaPorId(ig.zona_id)).includes(q);
         if (!matchTexto) return false;
+
         if (estado === 'confirmadas') return !!ig.llegada_confirmada;
         if (estado === 'pendientes') return !ig.llegada_confirmada;
         return true;
     });
 }
 
-function actualizarTextoAlcance() {
-    const respFiltro = document.getElementById('log-filtro-responsable')?.value || 'todos';
-    const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
-
-    let texto = 'Zona activa: Todas las zonas juntas';
-    if (respFiltro !== 'todos' && zonaFiltro === 'todas') {
-        texto = `Bloque activo: ${etiquetaResponsable(respFiltro)} (sus zonas asignadas)`;
-    } else if (zonaFiltro !== 'todas') {
-        texto = `Zona activa: ${nombreZonaPorId(zonaFiltro)} (${etiquetaResponsable(obtenerResponsableZona(zonaFiltro))})`;
-    }
-    document.getElementById('log-alcance-activo').textContent = texto;
-}
-
-function onCambioFiltroResponsable() {
-    const respFiltro = document.getElementById('log-filtro-responsable').value;
-    poblarSelectZonas(respFiltro);
-    actualizarTextoAlcance();
-    renderKPIs();
-    renderTablaLogistica();
-}
-
 function onCambioFiltroZona() {
-    actualizarTextoAlcance();
+    actualizarEtiquetaAlcance();
     renderKPIs();
     renderTablaLogistica();
 }
@@ -238,7 +223,6 @@ function aplicarBalanceoCamion() {
 
     resultado.forEach(r => balanceoCalculado.set(r.id, r));
     actualizarResumenBalanceo(totalPedido, totalCamion, objetivo.length);
-    renderResumenResponsables();
     renderTablaLogistica();
 }
 
@@ -285,13 +269,10 @@ async function borrarBalanceoAnterior() {
     const objetivo = obtenerIglesiasFiltradas();
     if (objetivo.length === 0) return;
 
-    const respFiltro = document.getElementById('log-filtro-responsable').value;
     const zonaFiltro = document.getElementById('log-filtro-zona').value;
-    const alcance = zonaFiltro !== 'todas'
-        ? `la zona ${nombreZonaPorId(zonaFiltro)}`
-        : respFiltro !== 'todos'
-            ? `las zonas de ${etiquetaResponsable(respFiltro)}`
-            : 'TODAS las zonas';
+    const alcance = zonaFiltro === 'todas'
+        ? `las zonas de ${coordinadorActivo.toUpperCase()}`
+        : `la zona ${nombreZonaPorId(zonaFiltro)}`;
 
     if (!confirm(`¿Eliminar el balanceo guardado en la base de datos para ${alcance} y poder poner uno nuevo?`)) {
         return;
@@ -341,45 +322,6 @@ async function quitarConfirmacion(id) {
     }
 }
 
-function resumenPorGrupo(grupo) {
-    const lista = logIglesias.filter(ig => obtenerResponsableZona(ig.zona_id) === grupo);
-    const iglesias = lista.length;
-    const pedido = lista.reduce((acc, ig) => acc + (ig.ninos || []).length, 0);
-    const balanceado = lista.reduce((acc, ig) => {
-        const calc = balanceoCalculado.get(ig.id);
-        return acc + (calc ? calc.balanceado : (ig.cajas_balanceadas ?? (ig.ninos || []).length));
-    }, 0);
-    return { iglesias, pedido, balanceado };
-}
-
-function renderResumenResponsables() {
-    const d = resumenPorGrupo('david');
-    const i = resumenPorGrupo('israel');
-
-    document.getElementById('log-resumen-responsables').innerHTML = `
-        <div class="col-md-6">
-            <div class="card-custom p-3 h-100 border-start border-4 border-primary">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <h5 class="fw-bold text-primary mb-0">David</h5>
-                    <span class="badge bg-primary">${d.iglesias} iglesias</span>
-                </div>
-                <div class="small text-muted mb-2">San Andrés · Carrillo · Sayula · Cosamaloapan · Cd. Alemán</div>
-                <div class="fw-bold">Pedido: ${d.pedido} cajitas &nbsp;|&nbsp; Balanceado: ${d.balanceado} cajas</div>
-            </div>
-        </div>
-        <div class="col-md-6">
-            <div class="card-custom p-3 h-100 border-start border-4 border-success">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                    <h5 class="fw-bold text-success mb-0">Israel</h5>
-                    <span class="badge bg-success">${i.iglesias} iglesias</span>
-                </div>
-                <div class="small text-muted mb-2">Tezonapa · Orizaba · Xalapa · Manlio · Medellín · Coatepec</div>
-                <div class="fw-bold">Pedido: ${i.pedido} cajitas &nbsp;|&nbsp; Balanceado: ${i.balanceado} cajas</div>
-            </div>
-        </div>
-    `;
-}
-
 function renderKPIs() {
     const base = obtenerIglesiasFiltradas();
     const esperadas = base.length;
@@ -407,14 +349,15 @@ function renderTablaLogistica() {
         const pedido = (ig.ninos || []).length;
         const calc = balanceoCalculado.get(ig.id);
         const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
-        const delta = calc ? calc.delta : (ig.cajas_balanceadas !== null && ig.cajas_balanceadas !== undefined ? ig.cajas_balanceadas - pedido : 0);
+        const delta = calc
+            ? calc.delta
+            : (ig.cajas_balanceadas !== null && ig.cajas_balanceadas !== undefined ? ig.cajas_balanceadas - pedido : 0);
         const badgeDelta = delta === 0
             ? `<span class="badge bg-secondary">0</span>`
             : delta < 0
                 ? `<span class="badge bg-danger">${delta}</span>`
                 : `<span class="badge bg-info text-dark">+${delta}</span>`;
 
-        const resp = etiquetaResponsable(obtenerResponsableZona(ig.zona_id));
         const estadoHtml = ig.llegada_confirmada
             ? `<span class="badge bg-success">Confirmada</span><div class="small text-muted">${(ig.fecha_llegada || '').replace('T', ' ').slice(0, 16)}</div>`
             : `<span class="badge bg-secondary">Pendiente</span>`;
@@ -433,7 +376,6 @@ function renderTablaLogistica() {
                 <td>
                     <strong>${sanitizarTexto(ig.nombre_iglesia)}</strong>
                     <span class="badge bg-dark ms-1">${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</span>
-                    <span class="badge bg-secondary ms-1">${resp}</span>
                     <div class="small text-muted">${sanitizarTexto(ig.nombre_pastor)} · ${sanitizarTexto(ig.telefono || '')}</div>
                 </td>
                 <td class="text-center fw-bold">${pedido}</td>
@@ -622,15 +564,12 @@ function abrirModalQR(id) {
 
         if (copiado) {
             alert('Imagen QR copiada al portapapeles. Se abrirá WhatsApp; pega la imagen con Ctrl + V junto al mensaje.');
-        } else {
-            if (navigator.clipboard?.writeText) {
-                try {
-                    await navigator.clipboard.writeText(mensajeTexto);
-                } catch (_) {
-                    // Ignorar si el navegador bloquea el portapapeles
-                }
+        } else if (navigator.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(mensajeTexto);
+            } catch (_) {
+                // Ignorar si el navegador bloquea el portapapeles
             }
-            alert('Tu navegador no permitió copiar la imagen al portapapeles. Usa "Descargar QR" o pega el mensaje en WhatsApp.');
         }
 
         const waUrl = waTel ? `https://wa.me/${waTel}?text=${msg}` : `https://wa.me/?text=${msg}`;
