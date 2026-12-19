@@ -436,6 +436,20 @@ async function descargarImagenQRActual() {
     link.click();
 }
 
+async function copiarImagenQRAlPortapapeles(canvas) {
+    if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+        return false;
+    }
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return false;
+    try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 function abrirModalQR(id) {
     const ig = logIglesias.find(x => x.id === id);
     if (!ig) return;
@@ -462,36 +476,30 @@ function abrirModalQR(id) {
         height: 210
     });
 
-    const msg = encodeURIComponent(
+    const mensajeTexto =
         `¡Dios le bendiga Pastor ${ig.nombre_pastor}!\n` +
         `Pase QR de entrega - ${ig.nombre_iglesia} (${nombreZonaPorId(ig.zona_id)})\n` +
-        `Concentrado: ${pedido} cajas | Balanceo actual: ${bal} cajas`
-    );
+        `Concentrado: ${pedido} cajas | Balanceo actual: ${bal} cajas`;
+    const msg = encodeURIComponent(mensajeTexto);
     const tel = (ig.telefono || '').replace(/\D/g, '');
     const waTel = tel.length === 10 ? '52' + tel : tel;
 
     document.getElementById('btn-qr-wa').onclick = async () => {
         const canvas = await generarTarjetaQRCanvas(ig, pedido, bal, urlQR);
-        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
-        const file = new File([blob], `QR_${ig.id}.png`, { type: 'image/png' });
+        const copiado = await copiarImagenQRAlPortapapeles(canvas);
 
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            try {
-                await navigator.share({
-                    files: [file],
-                    title: `QR ${ig.nombre_iglesia}`,
-                    text: decodeURIComponent(msg)
-                });
-                return;
-            } catch (_) {
-                // Respaldo con descarga + wa.me
+        if (copiado) {
+            alert('Imagen QR copiada al portapapeles. Se abrirá WhatsApp; pega la imagen con Ctrl + V junto al mensaje.');
+        } else {
+            if (navigator.clipboard?.writeText) {
+                try {
+                    await navigator.clipboard.writeText(mensajeTexto);
+                } catch (_) {
+                    // Ignorar si el navegador bloquea el portapapeles
+                }
             }
+            alert('Tu navegador no permitió copiar la imagen al portapapeles. Usa "Descargar QR" o pega el mensaje en WhatsApp.');
         }
-
-        const link = document.createElement('a');
-        link.download = `QR_${(ig.nombre_iglesia || 'iglesia').replace(/\s+/g, '_')}.png`;
-        link.href = canvas.toDataURL('image/png');
-        link.click();
 
         const waUrl = waTel ? `https://wa.me/${waTel}?text=${msg}` : `https://wa.me/?text=${msg}`;
         window.open(waUrl, '_blank');
@@ -597,12 +605,11 @@ async function renderVistaPublicaQR(iglesiaId) {
             </table>
         </div>
 
-        <div class="p-3 bg-light rounded border mb-3">
+        <div class="p-3 bg-light rounded border mb-0">
             <div><strong>Concentrado original:</strong> ${pedido} (2-4: ${tot24}, 5-9: ${tot59}, 10-14: ${tot1014})</div>
             <div class="mt-1"><strong>Balanceo asignado:</strong> <span class="badge bg-success">${bal} cajas</span></div>
             <div class="mt-1"><strong>Llegada:</strong> ${ig.llegada_confirmada ? 'Confirmada' : 'Pendiente'}</div>
         </div>
-        ${ig.evidencia_url ? `<img src="${ig.evidencia_url}" class="img-fluid rounded mb-3" alt="Evidencia">` : ''}
-        <a href="logistica.html" class="btn btn-dark w-100 fw-bold py-2">Ir al Panel de Logística</a>
+        ${ig.evidencia_url ? `<img src="${ig.evidencia_url}" class="img-fluid rounded mt-3" alt="Evidencia">` : ''}
     `;
 }
