@@ -3,6 +3,26 @@ let iglesiaLlegadaId = null;
 let iglesiaQRActual = null;
 let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta }
 
+const ZONAS_RESPONSABLES = {
+    david: [
+        'san andres',
+        'carlos a. carrillo',
+        'carrillo',
+        'sayula',
+        'cosamaloapan',
+        'cd. aleman',
+        'cd aleman'
+    ],
+    israel: [
+        'tezonapa',
+        'orizaba',
+        'xalapa',
+        'manlio',
+        'medellin',
+        'coatepec'
+    ]
+};
+
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const iglesiaIdParam = params.get('iglesiaId');
@@ -12,13 +32,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
     }
 
-    const selZona = document.getElementById('log-filtro-zona');
-    if (selZona && typeof ZONAS_CATALOGO !== 'undefined') {
-        selZona.innerHTML =
-            '<option value="todas">-- Todas las zonas --</option>' +
-            ZONAS_CATALOGO.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
-    }
+    poblarSelectZonas();
 });
+
+function normalizarZona(texto) {
+    return String(texto || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function obtenerResponsableZona(zonaId) {
+    const zNorm = normalizarZona(nombreZonaPorId(zonaId));
+    if (ZONAS_RESPONSABLES.david.some(item => zNorm.includes(item))) {
+        return 'david';
+    }
+    if (ZONAS_RESPONSABLES.israel.some(item => zNorm.includes(item))) {
+        return 'israel';
+    }
+    return 'otra';
+}
+
+function etiquetaResponsable(responsable) {
+    if (responsable === 'david') return 'David';
+    if (responsable === 'israel') return 'Israel';
+    return 'Sin asignar';
+}
+
+function poblarSelectZonas(responsableFiltro = 'todos') {
+    const selZona = document.getElementById('log-filtro-zona');
+    if (!selZona || typeof ZONAS_CATALOGO === 'undefined') return;
+
+    const prev = selZona.value;
+    const zonasDisponibles = ZONAS_CATALOGO.filter(z => {
+        if (responsableFiltro === 'todos') return true;
+        return obtenerResponsableZona(z.id) === responsableFiltro;
+    });
+
+    selZona.innerHTML =
+        '<option value="todas">-- Todas las zonas --</option>' +
+        zonasDisponibles.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
+
+    if ([...selZona.options].some(opt => opt.value === prev)) {
+        selZona.value = prev;
+    } else {
+        selZona.value = 'todas';
+    }
+}
 
 function nombreZonaPorId(zonaId) {
     const z = (typeof ZONAS_CATALOGO !== 'undefined')
@@ -54,6 +116,7 @@ async function cargarDatosLogistica() {
 
     logIglesias = data || [];
     sincronizarBalanceoDesdeBD();
+    renderResumenResponsables();
     renderKPIs();
     renderTablaLogistica();
 }
@@ -74,10 +137,15 @@ function sincronizarBalanceoDesdeBD() {
 
 function obtenerIglesiasFiltradas() {
     const q = normalizarBusqueda(document.getElementById('log-buscar')?.value || '');
+    const respFiltro = document.getElementById('log-filtro-responsable')?.value || 'todos';
     const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
     const estado = document.getElementById('log-filtro-estado')?.value || 'todos';
 
     return logIglesias.filter(ig => {
+        const resp = obtenerResponsableZona(ig.zona_id);
+        if (respFiltro !== 'todos' && resp !== respFiltro) {
+            return false;
+        }
         if (zonaFiltro !== 'todas' && Number(ig.zona_id) !== Number(zonaFiltro)) {
             return false;
         }
@@ -92,12 +160,29 @@ function obtenerIglesiasFiltradas() {
     });
 }
 
+function actualizarTextoAlcance() {
+    const respFiltro = document.getElementById('log-filtro-responsable')?.value || 'todos';
+    const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
+
+    let texto = 'Zona activa: Todas las zonas juntas';
+    if (respFiltro !== 'todos' && zonaFiltro === 'todas') {
+        texto = `Bloque activo: ${etiquetaResponsable(respFiltro)} (sus zonas asignadas)`;
+    } else if (zonaFiltro !== 'todas') {
+        texto = `Zona activa: ${nombreZonaPorId(zonaFiltro)} (${etiquetaResponsable(obtenerResponsableZona(zonaFiltro))})`;
+    }
+    document.getElementById('log-alcance-activo').textContent = texto;
+}
+
+function onCambioFiltroResponsable() {
+    const respFiltro = document.getElementById('log-filtro-responsable').value;
+    poblarSelectZonas(respFiltro);
+    actualizarTextoAlcance();
+    renderKPIs();
+    renderTablaLogistica();
+}
+
 function onCambioFiltroZona() {
-    const zonaFiltro = document.getElementById('log-filtro-zona').value;
-    document.getElementById('log-alcance-activo').textContent =
-        zonaFiltro === 'todas'
-            ? 'Zona activa: Todas las zonas juntas'
-            : `Zona activa: ${nombreZonaPorId(zonaFiltro)}`;
+    actualizarTextoAlcance();
     renderKPIs();
     renderTablaLogistica();
 }
@@ -153,6 +238,7 @@ function aplicarBalanceoCamion() {
 
     resultado.forEach(r => balanceoCalculado.set(r.id, r));
     actualizarResumenBalanceo(totalPedido, totalCamion, objetivo.length);
+    renderResumenResponsables();
     renderTablaLogistica();
 }
 
@@ -199,8 +285,13 @@ async function borrarBalanceoAnterior() {
     const objetivo = obtenerIglesiasFiltradas();
     if (objetivo.length === 0) return;
 
+    const respFiltro = document.getElementById('log-filtro-responsable').value;
     const zonaFiltro = document.getElementById('log-filtro-zona').value;
-    const alcance = zonaFiltro === 'todas' ? 'TODAS las zonas' : `la zona ${nombreZonaPorId(zonaFiltro)}`;
+    const alcance = zonaFiltro !== 'todas'
+        ? `la zona ${nombreZonaPorId(zonaFiltro)}`
+        : respFiltro !== 'todos'
+            ? `las zonas de ${etiquetaResponsable(respFiltro)}`
+            : 'TODAS las zonas';
 
     if (!confirm(`¿Eliminar el balanceo guardado en la base de datos para ${alcance} y poder poner uno nuevo?`)) {
         return;
@@ -250,6 +341,45 @@ async function quitarConfirmacion(id) {
     }
 }
 
+function resumenPorGrupo(grupo) {
+    const lista = logIglesias.filter(ig => obtenerResponsableZona(ig.zona_id) === grupo);
+    const iglesias = lista.length;
+    const pedido = lista.reduce((acc, ig) => acc + (ig.ninos || []).length, 0);
+    const balanceado = lista.reduce((acc, ig) => {
+        const calc = balanceoCalculado.get(ig.id);
+        return acc + (calc ? calc.balanceado : (ig.cajas_balanceadas ?? (ig.ninos || []).length));
+    }, 0);
+    return { iglesias, pedido, balanceado };
+}
+
+function renderResumenResponsables() {
+    const d = resumenPorGrupo('david');
+    const i = resumenPorGrupo('israel');
+
+    document.getElementById('log-resumen-responsables').innerHTML = `
+        <div class="col-md-6">
+            <div class="card-custom p-3 h-100 border-start border-4 border-primary">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <h5 class="fw-bold text-primary mb-0">David</h5>
+                    <span class="badge bg-primary">${d.iglesias} iglesias</span>
+                </div>
+                <div class="small text-muted mb-2">San Andrés · Carrillo · Sayula · Cosamaloapan · Cd. Alemán</div>
+                <div class="fw-bold">Pedido: ${d.pedido} cajitas &nbsp;|&nbsp; Balanceado: ${d.balanceado} cajas</div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card-custom p-3 h-100 border-start border-4 border-success">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <h5 class="fw-bold text-success mb-0">Israel</h5>
+                    <span class="badge bg-success">${i.iglesias} iglesias</span>
+                </div>
+                <div class="small text-muted mb-2">Tezonapa · Orizaba · Xalapa · Manlio · Medellín · Coatepec</div>
+                <div class="fw-bold">Pedido: ${i.pedido} cajitas &nbsp;|&nbsp; Balanceado: ${i.balanceado} cajas</div>
+            </div>
+        </div>
+    `;
+}
+
 function renderKPIs() {
     const base = obtenerIglesiasFiltradas();
     const esperadas = base.length;
@@ -284,6 +414,7 @@ function renderTablaLogistica() {
                 ? `<span class="badge bg-danger">${delta}</span>`
                 : `<span class="badge bg-info text-dark">+${delta}</span>`;
 
+        const resp = etiquetaResponsable(obtenerResponsableZona(ig.zona_id));
         const estadoHtml = ig.llegada_confirmada
             ? `<span class="badge bg-success">Confirmada</span><div class="small text-muted">${(ig.fecha_llegada || '').replace('T', ' ').slice(0, 16)}</div>`
             : `<span class="badge bg-secondary">Pendiente</span>`;
@@ -302,6 +433,7 @@ function renderTablaLogistica() {
                 <td>
                     <strong>${sanitizarTexto(ig.nombre_iglesia)}</strong>
                     <span class="badge bg-dark ms-1">${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</span>
+                    <span class="badge bg-secondary ms-1">${resp}</span>
                     <div class="small text-muted">${sanitizarTexto(ig.nombre_pastor)} · ${sanitizarTexto(ig.telefono || '')}</div>
                 </td>
                 <td class="text-center fw-bold">${pedido}</td>
