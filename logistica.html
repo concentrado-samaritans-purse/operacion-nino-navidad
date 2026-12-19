@@ -18,22 +18,18 @@
             </a>
             <div class="d-flex gap-2">
                 <a href="index.html" class="btn btn-outline-light btn-sm fw-bold">
-                    <i class="bi bi-arrow-left me-1"></i> Concentrado Principal
+                    <i class="bi bi-arrow-left me-1"></i> Volver al Admin
                 </a>
             </div>
         </div>
     </nav>
 
     <main class="container py-4">
-        <!-- Login por zona (reutiliza ZONAS_CATALOGO) -->
+        <!-- Login administrativo general -->
         <section id="log-login" class="card-custom p-4 p-md-5 mx-auto text-center" style="max-width: 500px;">
-            <h2 class="text-title-green h4 mb-3">Acceso a Logística de Camiones</h2>
-            <div class="text-start mb-3">
-                <label class="form-label fw-bold">Zona:</label>
-                <select id="log-zona" class="form-select bg-light"></select>
-            </div>
+            <h2 class="text-title-green h4 mb-3">Acceso a Logística General (Todas las Zonas)</h2>
             <div class="text-start mb-4">
-                <label class="form-label fw-bold">Contraseña:</label>
+                <label class="form-label fw-bold">Contraseña de Administrador:</label>
                 <input type="password" id="log-pass" class="form-control bg-light" placeholder="admin123">
             </div>
             <button onclick="loginLogistica()" class="btn btn-success w-100 fw-bold">
@@ -43,7 +39,6 @@
 
         <!-- Panel principal de logística -->
         <section id="log-panel" class="d-none">
-            <!-- Tarjetas KPI -->
             <div class="row g-3 mb-4" id="log-kpis"></div>
 
             <!-- Zona de Balanceo de Camión -->
@@ -51,7 +46,7 @@
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <div>
                         <h3 class="text-title-green h5 mb-1"><i class="bi bi-scales me-2"></i>Balanceo de Cajas por Llegada de Camión</h3>
-                        <small class="text-muted" id="log-zona-activa">Zona activa</small>
+                        <small class="text-muted" id="log-alcance-activo">Zona activa: Todas las zonas juntas</small>
                     </div>
                     <div class="d-flex gap-2 align-items-end flex-wrap">
                         <div>
@@ -64,6 +59,9 @@
                         <button onclick="guardarBalanceoEnBD()" class="btn btn-success fw-bold">
                             <i class="bi bi-cloud-upload me-1"></i> Guardar Reparto
                         </button>
+                        <button onclick="borrarBalanceoAnterior()" class="btn btn-danger fw-bold">
+                            <i class="bi bi-trash3 me-1"></i> Eliminar Balanceo
+                        </button>
                     </div>
                 </div>
                 <div id="log-resumen-balanceo" class="alert alert-light border small mb-0">
@@ -74,8 +72,13 @@
             <!-- Tabla de Check-in, Evidencia y QR -->
             <div class="card-custom p-4">
                 <div class="row g-2 mb-3">
-                    <div class="col-md-6">
+                    <div class="col-md-5">
                         <input type="text" id="log-buscar" oninput="renderTablaLogistica()" class="form-control" placeholder="Buscar iglesia o pastor...">
+                    </div>
+                    <div class="col-md-4">
+                        <select id="log-filtro-zona" onchange="onCambioFiltroZona()" class="form-select">
+                            <option value="todas">-- Todas las zonas --</option>
+                        </select>
                     </div>
                     <div class="col-md-3">
                         <select id="log-filtro-estado" onchange="renderTablaLogistica()" class="form-select">
@@ -105,7 +108,7 @@
             </div>
         </section>
 
-        <!-- Vista pública / escaneo QR (cuando se abre ?iglesiaId=123&modo=qr) -->
+        <!-- Vista pública / escaneo QR (?iglesiaId=...) -->
         <section id="log-qr-view" class="card-custom p-4 mx-auto d-none" style="max-width: 540px;"></section>
     </main>
 
@@ -143,8 +146,10 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body text-center" id="qr-modal-body"></div>
-                <div class="modal-footer justify-content-between">
-                    <button type="button" class="btn btn-outline-dark btn-sm" onclick="window.print()">Imprimir</button>
+                <div class="modal-footer justify-content-between flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-dark btn-sm" onclick="descargarImagenQRActual()">
+                        <i class="bi bi-download me-1"></i> Descargar QR
+                    </button>
                     <button type="button" id="btn-qr-wa" class="btn btn-success btn-sm fw-bold">
                         <i class="bi bi-whatsapp me-1"></i> Enviar QR por WhatsApp
                     </button>
