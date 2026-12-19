@@ -1,5 +1,6 @@
 let logIglesias = [];
 let iglesiaLlegadaId = null;
+let iglesiaQRActual = null;
 let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -95,8 +96,9 @@ function onCambioFiltroZona() {
     const zonaFiltro = document.getElementById('log-filtro-zona').value;
     document.getElementById('log-alcance-activo').textContent =
         zonaFiltro === 'todas'
-            ? 'Mostrando todas las zonas juntas'
-            : `Zona filtrada: ${nombreZonaPorId(zonaFiltro)}`;
+            ? 'Zona activa: Todas las zonas juntas'
+            : `Zona activa: ${nombreZonaPorId(zonaFiltro)}`;
+    renderKPIs();
     renderTablaLogistica();
 }
 
@@ -181,10 +183,7 @@ async function guardarBalanceoEnBD() {
         for (const r of registros) {
             const { error } = await _supabase
                 .from('iglesias')
-                .update({
-                    cajas_balanceadas: r.balanceado,
-                    ajuste_cajas: r.delta
-                })
+                .update({ cajas_balanceadas: r.balanceado })
                 .eq('id', r.id);
             if (error) throw error;
         }
@@ -203,7 +202,7 @@ async function borrarBalanceoAnterior() {
     const zonaFiltro = document.getElementById('log-filtro-zona').value;
     const alcance = zonaFiltro === 'todas' ? 'TODAS las zonas' : `la zona ${nombreZonaPorId(zonaFiltro)}`;
 
-    if (!confirm(`¿Borrar el balanceo guardado en la base de datos para ${alcance} y poder calcular uno nuevo?`)) {
+    if (!confirm(`¿Eliminar el balanceo guardado en la base de datos para ${alcance} y poder poner uno nuevo?`)) {
         return;
     }
 
@@ -211,21 +210,19 @@ async function borrarBalanceoAnterior() {
         const ids = objetivo.map(ig => ig.id);
         const { error } = await _supabase
             .from('iglesias')
-            .update({
-                cajas_balanceadas: null,
-                ajuste_cajas: 0
-            })
+            .update({ cajas_balanceadas: null })
             .in('id', ids);
 
         if (error) throw error;
 
+        ids.forEach(id => balanceoCalculado.delete(id));
         document.getElementById('input-total-camion').value = '';
         document.getElementById('log-resumen-balanceo').textContent =
             'Balanceo anterior eliminado. Ingresa el nuevo conteo del camión para calcular.';
 
         await cargarDatosLogistica();
     } catch (err) {
-        alert('Error al borrar balanceo: ' + err.message);
+        alert('Error al eliminar balanceo: ' + err.message);
     }
 }
 
@@ -254,18 +251,21 @@ async function quitarConfirmacion(id) {
 }
 
 function renderKPIs() {
-    const esperadas = logIglesias.length;
-    const confirmadas = logIglesias.filter(i => i.llegada_confirmada).length;
+    const base = obtenerIglesiasFiltradas();
+    const esperadas = base.length;
+    const confirmadas = base.filter(i => i.llegada_confirmada).length;
     const pendientes = esperadas - confirmadas;
-    const cajasConfirmadas = logIglesias
+    const cajitasAprox = base.reduce((acc, i) => acc + (i.ninos || []).length, 0);
+    const cajasConfirmadas = base
         .filter(i => i.llegada_confirmada)
         .reduce((acc, i) => acc + (i.cajas_balanceadas ?? (i.ninos || []).length), 0);
 
     document.getElementById('log-kpis').innerHTML = `
-        <div class="col-6 col-md-3"><div class="card bg-primary text-white p-3 rounded-4"><h6>Esperadas</h6><p class="h3 fw-bold mb-0">${esperadas}</p></div></div>
-        <div class="col-6 col-md-3"><div class="card bg-success text-white p-3 rounded-4"><h6>Confirmadas</h6><p class="h3 fw-bold mb-0">${confirmadas}</p></div></div>
-        <div class="col-6 col-md-3"><div class="card bg-danger text-white p-3 rounded-4"><h6>Pendientes</h6><p class="h3 fw-bold mb-0">${pendientes}</p></div></div>
-        <div class="col-6 col-md-3"><div class="card bg-warning text-dark p-3 rounded-4"><h6>Cajas Confirmadas</h6><p class="h3 fw-bold mb-0">${cajasConfirmadas}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-primary text-white p-3 rounded-4 h-100"><h6>Esperadas</h6><p class="h3 fw-bold mb-0">${esperadas}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-success text-white p-3 rounded-4 h-100"><h6>Confirmadas</h6><p class="h3 fw-bold mb-0">${confirmadas}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-danger text-white p-3 rounded-4 h-100"><h6>Pendientes</h6><p class="h3 fw-bold mb-0">${pendientes}</p></div></div>
+        <div class="col-6 col-lg"><div class="card bg-info text-dark p-3 rounded-4 h-100"><h6>Cajitas Aprox.</h6><p class="h3 fw-bold mb-0">${cajitasAprox}</p></div></div>
+        <div class="col-12 col-lg"><div class="card bg-warning text-dark p-3 rounded-4 h-100"><h6>Cajas Confirmadas</h6><p class="h3 fw-bold mb-0">${cajasConfirmadas}</p></div></div>
     `;
 }
 
@@ -277,7 +277,7 @@ function renderTablaLogistica() {
         const pedido = (ig.ninos || []).length;
         const calc = balanceoCalculado.get(ig.id);
         const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
-        const delta = calc ? calc.delta : (ig.ajuste_cajas ?? 0);
+        const delta = calc ? calc.delta : (ig.cajas_balanceadas !== null && ig.cajas_balanceadas !== undefined ? ig.cajas_balanceadas - pedido : 0);
         const badgeDelta = delta === 0
             ? `<span class="badge bg-secondary">0</span>`
             : delta < 0
@@ -377,6 +377,65 @@ function construirUrlQR(iglesiaId) {
     return `${base}?iglesiaId=${encodeURIComponent(iglesiaId)}`;
 }
 
+async function generarTarjetaQRCanvas(ig, pedido, bal, urlQR) {
+    const tempDiv = document.createElement('div');
+    new QRCode(tempDiv, {
+        text: urlQR,
+        width: 260,
+        height: 260
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const qrImg = tempDiv.querySelector('img');
+    const qrCanvasSource = tempDiv.querySelector('canvas');
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 600;
+    canvas.height = 780;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#198754';
+    ctx.fillRect(0, 0, canvas.width, 95);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 28px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText("Pase QR - Samaritan's Purse", canvas.width / 2, 58);
+
+    ctx.fillStyle = '#212529';
+    ctx.font = 'bold 24px Segoe UI, sans-serif';
+    ctx.fillText(ig.nombre_iglesia || '', canvas.width / 2, 145);
+
+    ctx.font = '20px Segoe UI, sans-serif';
+    ctx.fillText(`Pastor: ${ig.nombre_pastor || ''}`, canvas.width / 2, 185);
+    ctx.fillText(`Zona: ${nombreZonaPorId(ig.zona_id)}`, canvas.width / 2, 220);
+    ctx.fillText(`Pedido: ${pedido} cajas  |  Balanceo: ${bal} cajas`, canvas.width / 2, 260);
+
+    if (qrCanvasSource) {
+        ctx.drawImage(qrCanvasSource, 170, 300, 260, 260);
+    } else if (qrImg && qrImg.complete) {
+        ctx.drawImage(qrImg, 170, 300, 260, 260);
+    }
+
+    ctx.fillStyle = '#495057';
+    ctx.font = '18px Segoe UI, sans-serif';
+    ctx.fillText('Escanee este código al llegar por sus cajas', canvas.width / 2, 620);
+
+    return canvas;
+}
+
+async function descargarImagenQRActual() {
+    if (!iglesiaQRActual) return;
+    const { ig, pedido, bal, urlQR } = iglesiaQRActual;
+    const canvas = await generarTarjetaQRCanvas(ig, pedido, bal, urlQR);
+    const link = document.createElement('a');
+    link.download = `QR_${(ig.nombre_iglesia || 'iglesia').replace(/\s+/g, '_')}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+}
+
 function abrirModalQR(id) {
     const ig = logIglesias.find(x => x.id === id);
     if (!ig) return;
@@ -385,6 +444,7 @@ function abrirModalQR(id) {
     const calc = balanceoCalculado.get(ig.id);
     const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
     const urlQR = construirUrlQR(ig.id);
+    iglesiaQRActual = { ig, pedido, bal, urlQR };
 
     const body = document.getElementById('qr-modal-body');
     body.innerHTML = `
@@ -405,13 +465,35 @@ function abrirModalQR(id) {
     const msg = encodeURIComponent(
         `¡Dios le bendiga Pastor ${ig.nombre_pastor}!\n` +
         `Pase QR de entrega - ${ig.nombre_iglesia} (${nombreZonaPorId(ig.zona_id)})\n` +
-        `Concentrado: ${pedido} cajas | Balanceo actual: ${bal} cajas\n` +
-        `Ver detalle / QR: ${urlQR}`
+        `Concentrado: ${pedido} cajas | Balanceo actual: ${bal} cajas`
     );
     const tel = (ig.telefono || '').replace(/\D/g, '');
     const waTel = tel.length === 10 ? '52' + tel : tel;
 
-    document.getElementById('btn-qr-wa').onclick = () => {
+    document.getElementById('btn-qr-wa').onclick = async () => {
+        const canvas = await generarTarjetaQRCanvas(ig, pedido, bal, urlQR);
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        const file = new File([blob], `QR_${ig.id}.png`, { type: 'image/png' });
+
+        // En móviles/navegadores compatibles, permite adjuntar la imagen directo a WhatsApp
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try {
+                await navigator.share({
+                    files: [file],
+                    title: `QR ${ig.nombre_iglesia}`,
+                    text: decodeURIComponent(msg)
+                });
+                return;
+            } catch (_) {
+                // Si el usuario cancela, continuamos con descarga + wa.me
+            }
+        }
+
+        const link = document.createElement('a');
+        link.download = `QR_${(ig.nombre_iglesia || 'iglesia').replace(/\s+/g, '_')}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+
         const waUrl = waTel ? `https://wa.me/${waTel}?text=${msg}` : `https://wa.me/?text=${msg}`;
         window.open(waUrl, '_blank');
     };
