@@ -25,13 +25,25 @@
     </nav>
 
     <main class="container py-4">
-        <!-- Login administrativo general -->
-        <section id="log-login" class="card-custom p-4 p-md-5 mx-auto text-center" style="max-width: 500px;">
-            <h2 class="text-title-green h4 mb-3">Acceso a Logística General (Todas las Zonas)</h2>
+        <!-- Login por coordinador / zona de balanceo -->
+        <section id="log-login" class="card-custom p-4 p-md-5 mx-auto text-center" style="max-width: 520px;">
+            <h2 class="text-title-green h4 mb-2">Acceso a Logística y Balanceo</h2>
+            <p class="text-muted small mb-4">Selecciona el coordinador para cargar únicamente su conteo y sus zonas asignadas.</p>
+
+            <div class="text-start mb-3">
+                <label class="form-label fw-bold">Coordinador / Alcance:</label>
+                <select id="log-coordinador" class="form-select bg-light">
+                    <option value="david">David (San Andrés, Carrillo, Sayula, Cosamaloapan, Cd. Alemán)</option>
+                    <option value="israel">Israel (Tezonapa, Orizaba, Xalapa, Manlio, Medellín, Coatepec)</option>
+                    <option value="general">General / Master (Todas las zonas)</option>
+                </select>
+            </div>
+
             <div class="text-start mb-4">
                 <label class="form-label fw-bold">Contraseña de Administrador:</label>
-                <input type="password" id="log-pass" class="form-control bg-light" placeholder="admin123">
+                <input type="password" id="log-pass" class="form-control bg-light" placeholder="Contraseña">
             </div>
+
             <button onclick="loginLogistica()" class="btn btn-success w-100 fw-bold">
                 <i class="bi bi-truck me-1"></i> Abrir Control de Entrega
             </button>
@@ -41,15 +53,12 @@
         <section id="log-panel" class="d-none">
             <div class="row g-3 mb-4" id="log-kpis"></div>
 
-            <!-- Resumen comparativo David vs Israel -->
-            <div class="row g-3 mb-4" id="log-resumen-responsables"></div>
-
             <!-- Zona de Balanceo de Camión -->
             <div class="card-custom p-4 mb-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <div>
                         <h3 class="text-title-green h5 mb-1"><i class="bi bi-scales me-2"></i>Balanceo de Cajas por Llegada de Camión</h3>
-                        <small class="text-muted" id="log-alcance-activo">Zona activa: Todas las zonas juntas</small>
+                        <small class="text-muted" id="log-alcance-activo">Zona activa</small>
                     </div>
                     <div class="d-flex gap-2 align-items-end flex-wrap">
                         <div>
@@ -68,26 +77,19 @@
                     </div>
                 </div>
                 <div id="log-resumen-balanceo" class="alert alert-light border small mb-0">
-                    Ingresa el conteo total que bajó del camión para repartir proporcionalmente (quitando excedentes si falta o ajustando si sobra).
+                    Ingresa el conteo total que bajó del camión para repartir proporcionalmente entre las zonas del coordinador activo.
                 </div>
             </div>
 
             <!-- Tabla de Check-in, Evidencia y QR -->
             <div class="card-custom p-4">
                 <div class="row g-2 mb-3">
-                    <div class="col-md-3">
+                    <div class="col-md-5">
                         <input type="text" id="log-buscar" oninput="renderTablaLogistica()" class="form-control" placeholder="Buscar iglesia o pastor...">
                     </div>
-                    <div class="col-md-3">
-                        <select id="log-filtro-responsable" onchange="onCambioFiltroResponsable()" class="form-select">
-                            <option value="todos">-- Todos (David e Israel) --</option>
-                            <option value="david">David (5 zonas)</option>
-                            <option value="israel">Israel (6 zonas)</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
+                    <div class="col-md-4">
                         <select id="log-filtro-zona" onchange="onCambioFiltroZona()" class="form-select">
-                            <option value="todas">-- Todas las zonas --</option>
+                            <option value="todas">-- Zonas asignadas --</option>
                         </select>
                     </div>
                     <div class="col-md-3">
@@ -175,4 +177,4 @@
     <script src="js/ui.js"></script>
     <script src="js/logistica.js"></script>
 </body>
-</html>
+</html>s
