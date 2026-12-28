@@ -293,3 +293,24 @@ body {
 .fila-iglesia-clickable.is-expanded {
     background-color: rgba(25, 135, 84, 0.1) !important;
 }
+
+/* Skeleton loading */
+.skeleton-shimmer {
+    background: linear-gradient(90deg, #e9ecef 25%, #f8f9fa 50%, #e9ecef 75%);
+    background-size: 200% 100%;
+    animation: skeleton-loading 1.2s infinite;
+    border-radius: 6px;
+}
+
+.skeleton-line {
+    height: 14px;
+    margin-bottom: 6px;
+}
+
+.skeleton-line.md { width: 70%; }
+.skeleton-line.sm { width: 45%; }
+
+@keyframes skeleton-loading {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
