@@ -31,32 +31,48 @@ let coordinadorActivo = 'general';
 let logIglesias = [];
 let iglesiaLlegadaId = null;
 let iglesiaQRActual = null;
-let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta, desglosePedido, desgloseBalanceado }
-let filasExpandidas = new Set(); // iglesiaId desplegada con animación
+let balanceoCalculado = new Map();
+let filasExpandidas = new Set();
 let buscarDebounceTimer = null;
+
+function safeText(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof sanitizarTexto === 'function') {
+        try { return sanitizarTexto(String(v)); } catch (_) {}
+    }
+    return String(v)
+        .replace(/&/g, '&')
+        .replace(/</g, '<')
+        .replace(/>/g, '>')
+        .replace(/"/g, '"');
+}
+
+function safeNorm(v) {
+    if (typeof normalizarBusqueda === 'function') {
+        try { return normalizarBusqueda(String(v || '')); } catch (_) {}
+    }
+    return String(v || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const iglesiaIdParam = params.get('iglesiaId');
-
     if (iglesiaIdParam) {
         await renderVistaPublicaQR(iglesiaIdParam);
     }
 });
 
 function normalizarZona(texto) {
-    return String(texto || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/\./g, '')
-        .toLowerCase()
-        .replace(/\s+/g, ' ')
-        .trim();
+    return safeNorm(texto).replace(/\./g, '').replace(/\s+/g, ' ');
 }
 
 function nombreZonaPorId(zonaId) {
     const z = (typeof ZONAS_CATALOGO !== 'undefined')
-        ? ZONAS_CATALOGO.find(item => item.id === Number(zonaId))
+        ? ZONAS_CATALOGO.find(item => Number(item.id) === Number(zonaId))
         : null;
     return z ? z.nombre : `Zona ${zonaId}`;
 }
@@ -75,7 +91,7 @@ function poblarFiltroZonasCoordinador() {
     const zonasDisponibles = ZONAS_CATALOGO.filter(z => zonaPerteneceACoordinador(z.id, coordinadorActivo));
     selZona.innerHTML =
         '<option value="todas">-- Todas mis zonas --</option>' +
-        zonasDisponibles.map(z => `<option value="${z.id}">${z.nombre}</option>`).join('');
+        zonasDisponibles.map(z => `<option value="${z.id}">${safeText(z.nombre)}</option>`).join('');
 }
 
 function validarPasswordCoordinador(coordinador, pass) {
@@ -97,10 +113,7 @@ function renderSkeletonTablaLogistica(filas = 5) {
     tbody.innerHTML = Array.from({ length: filas }).map(() => `
         <tr>
             <td><div class="skeleton-shimmer" style="height:16px;width:24px;"></div></td>
-            <td>
-                <div class="skeleton-shimmer skeleton-line md"></div>
-                <div class="skeleton-shimmer skeleton-line sm mb-0"></div>
-            </td>
+            <td><div class="skeleton-shimmer skeleton-line md"></div></td>
             <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:22px;width:44px;"></div></td>
             <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:24px;width:72px;"></div></td>
             <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:24px;width:92px;"></div></td>
@@ -126,11 +139,10 @@ function limpiarBusquedaLogistica() {
 
 function onBuscarLogisticaInput() {
     actualizarBotonLimpiarLog();
-    renderSkeletonTablaLogistica(3);
     clearTimeout(buscarDebounceTimer);
     buscarDebounceTimer = setTimeout(() => {
         renderTablaLogistica();
-    }, 150);
+    }, 120);
 }
 
 async function loginLogistica() {
@@ -155,7 +167,7 @@ async function loginLogistica() {
         document.getElementById('log-login').classList.add('d-none');
         document.getElementById('log-panel').classList.remove('d-none');
         actualizarEtiquetaAlcance();
-        renderSkeletonTablaLogistica(6);
+        renderSkeletonTablaLogistica(5);
         await cargarDatosLogistica();
     } finally {
         if (btn) {
@@ -181,17 +193,29 @@ function actualizarEtiquetaAlcance() {
         `Coordinador: ${coordLabel} · Alcance: ${zonaLabel}`;
 }
 
+function normalizarGenero(genero) {
+    const g = safeNorm(genero);
+    if (g.startsWith('nin') && g.endsWith('a')) return 'nina';
+    if (g.startsWith('nin') && g.endsWith('o')) return 'nino';
+    return g;
+}
+
+function normalizarRango(rango) {
+    return String(rango || '').replace(/\s+/g, '').trim();
+}
+
 function desglosarNinos(ninos = []) {
     const d = {
-        ninas_2_4: 0,
-        ninos_2_4: 0,
-        ninas_5_9: 0,
-        ninos_5_9: 0,
-        ninas_10_14: 0,
-        ninos_10_14: 0,
+        ninas_2_4: 0, ninos_2_4: 0,
+        ninas_5_9: 0, ninos_5_9: 0,
+        ninas_10_14: 0, ninos_10_14: 0,
         total: 0
     };
-    for (const n of ninos) {
+    if (!Array.isArray(ninos)) return d;
+
+    for (let i = 0; i < ninos.length; i++) {
+        const n = ninos[i];
+        if (!n) continue;
         const g = normalizarGenero(n.genero);
         const r = normalizarRango(n.rango_edad);
         if (g === 'nina' && r === '2-4') d.ninas_2_4++;
@@ -207,26 +231,37 @@ function desglosarNinos(ninos = []) {
 
 async function cargarDatosLogistica() {
     renderSkeletonTablaLogistica(5);
-    const { data, error } = await _supabase
-        .from('iglesias')
-        .select('*, ninos(*)')
-        .order('nombre_iglesia', { ascending: true });
+    try {
+        const { data, error } = await _supabase
+            .from('iglesias')
+            .select('*, ninos(genero, rango_edad)')
+            .order('nombre_iglesia', { ascending: true });
 
-    if (error) {
-        alert('Error al cargar iglesias: ' + error.message);
-        return;
+        if (error) throw error;
+
+        const filtradasCoord = (data || []).filter(ig => zonaPerteneceACoordinador(ig.zona_id, coordinadorActivo));
+
+        logIglesias = filtradasCoord.map(ig => ({
+            ...ig,
+            _desglose: desglosarNinos(ig.ninos || [])
+        }));
+
+        sincronizarBalanceoDesdeBD();
+        renderKPIs();
+        renderTablaLogistica();
+    } catch (err) {
+        console.error('Error cargarDatosLogistica:', err);
+        const tbody = document.getElementById('log-tbody');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-4">Error al cargar: ${safeText(err.message || err)}</td></tr>`;
+        }
     }
-
-    logIglesias = (data || []).filter(ig => zonaPerteneceACoordinador(ig.zona_id, coordinadorActivo));
-    sincronizarBalanceoDesdeBD();
-    renderKPIs();
-    renderTablaLogistica();
 }
 
 function sincronizarBalanceoDesdeBD() {
     balanceoCalculado.clear();
     logIglesias.forEach(ig => {
-        const dPedido = desglosarNinos(ig.ninos || []);
+        const dPedido = ig._desglose;
         const pedido = dPedido.total;
         if (typeof ig.cajas_balanceadas === 'number' && ig.cajas_balanceadas !== null) {
             balanceoCalculado.set(ig.id, {
@@ -241,19 +276,20 @@ function sincronizarBalanceoDesdeBD() {
 }
 
 function obtenerIglesiasFiltradas() {
-    const q = normalizarBusqueda(document.getElementById('log-buscar')?.value || '');
+    const q = safeNorm(document.getElementById('log-buscar')?.value || '');
     const zonaFiltro = document.getElementById('log-filtro-zona')?.value || 'todas';
     const estado = document.getElementById('log-filtro-estado')?.value || 'todos';
 
     return logIglesias.filter(ig => {
-        if (!zonaPerteneceACoordinador(ig.zona_id, coordinadorActivo)) return false;
         if (zonaFiltro !== 'todas' && Number(ig.zona_id) !== Number(zonaFiltro)) return false;
 
-        const matchTexto =
-            normalizarBusqueda(ig.nombre_iglesia).includes(q) ||
-            normalizarBusqueda(ig.nombre_pastor).includes(q) ||
-            normalizarBusqueda(nombreZonaPorId(ig.zona_id)).includes(q);
-        if (!matchTexto) return false;
+        if (q) {
+            const matchTexto =
+                safeNorm(ig.nombre_iglesia).includes(q) ||
+                safeNorm(ig.nombre_pastor).includes(q) ||
+                safeNorm(nombreZonaPorId(ig.zona_id)).includes(q);
+            if (!matchTexto) return false;
+        }
 
         if (estado === 'confirmadas') return !!ig.llegada_confirmada;
         if (estado === 'pendientes') return !ig.llegada_confirmada;
@@ -263,8 +299,7 @@ function obtenerIglesiasFiltradas() {
 
 function onCambioFiltroZona() {
     actualizarEtiquetaAlcance();
-    renderSkeletonTablaLogistica(4);
-    setTimeout(() => renderTablaLogistica(), 120);
+    renderTablaLogistica();
 }
 
 function leerConteosCamionPorGrupo() {
@@ -291,10 +326,7 @@ function actualizarTotalCamionPreview() {
 }
 
 function repartirGrupoProporcional(objetivo, key, totalCamionGrupo) {
-    const items = objetivo.map(ig => ({
-        id: ig.id,
-        peso: desglosarNinos(ig.ninos || [])[key]
-    }));
+    const items = objetivo.map(ig => ({ id: ig.id, peso: ig._desglose[key] || 0 }));
     const totalPedido = items.reduce((acc, x) => acc + x.peso, 0);
     if (totalPedido === 0) return new Map(items.map(x => [x.id, 0]));
 
@@ -331,21 +363,15 @@ function aplicarBalanceoCamion() {
     }
 
     const mapas = {};
-    for (const cat of CATEGORIAS_LOG) {
-        mapas[cat.key] = repartirGrupoProporcional(objetivo, cat.key, valores[cat.key]);
-    }
-
     const totalesPedidosGrupo = {};
     for (const cat of CATEGORIAS_LOG) {
-        totalesPedidosGrupo[cat.key] = objetivo.reduce(
-            (acc, ig) => acc + desglosarNinos(ig.ninos || [])[cat.key],
-            0
-        );
+        mapas[cat.key] = repartirGrupoProporcional(objetivo, cat.key, valores[cat.key]);
+        totalesPedidosGrupo[cat.key] = objetivo.reduce((acc, ig) => acc + (ig._desglose[cat.key] || 0), 0);
     }
 
     let totalPedidoGeneral = 0;
     objetivo.forEach(ig => {
-        const dPed = desglosarNinos(ig.ninos || []);
+        const dPed = ig._desglose;
         totalPedidoGeneral += dPed.total;
 
         const dBal = {
@@ -356,10 +382,7 @@ function aplicarBalanceoCamion() {
             ninas_10_14: mapas.ninas_10_14.get(ig.id) || 0,
             ninos_10_14: mapas.ninos_10_14.get(ig.id) || 0
         };
-        dBal.total =
-            dBal.ninas_2_4 + dBal.ninos_2_4 +
-            dBal.ninas_5_9 + dBal.ninos_5_9 +
-            dBal.ninas_10_14 + dBal.ninos_10_14;
+        dBal.total = dBal.ninas_2_4 + dBal.ninos_2_4 + dBal.ninas_5_9 + dBal.ninos_5_9 + dBal.ninas_10_14 + dBal.ninos_10_14;
 
         balanceoCalculado.set(ig.id, {
             pedido: dPed.total,
@@ -371,11 +394,7 @@ function aplicarBalanceoCamion() {
     });
 
     const diff = totalCamion - totalPedidoGeneral;
-    const estadoDiff = diff === 0
-        ? 'Exacto (0)'
-        : diff < 0
-            ? `Faltan ${Math.abs(diff)}`
-            : `Sobran ${diff}`;
+    const estadoDiff = diff === 0 ? 'Exacto (0)' : diff < 0 ? `Faltan ${Math.abs(diff)}` : `Sobran ${diff}`;
 
     document.getElementById('log-resumen-balanceo').innerHTML = `
         <div><strong>Iglesias:</strong> ${objetivo.length} | <strong>Pedido total:</strong> ${totalPedidoGeneral} | <strong>Camión total:</strong> <strong id="camion-total-preview">${totalCamion}</strong> | <strong>Diferencia:</strong> ${estadoDiff}</div>
@@ -386,7 +405,6 @@ function aplicarBalanceoCamion() {
             👦 5-9: <b>${valores.ninos_5_9}</b>/${totalesPedidosGrupo.ninos_5_9} ·
             👧 10-14: <b>${valores.ninas_10_14}</b>/${totalesPedidosGrupo.ninas_10_14} ·
             👦 10-14: <b>${valores.ninos_10_14}</b>/${totalesPedidosGrupo.ninos_10_14}
-            <span class="ms-1">(camión / pedido)</span>
         </div>
     `;
 
@@ -443,8 +461,6 @@ async function borrarBalanceoAnterior() {
             const el = document.getElementById(`camion-${cat.key}`);
             if (el) el.value = '';
         });
-        document.getElementById('log-resumen-balanceo').innerHTML =
-            'Balanceo anterior eliminado. Captura los totales por sexo y edad para calcular. Total camión calculado: <strong id="camion-total-preview">0</strong>.';
         await cargarDatosLogistica();
     } catch (err) {
         alert('Error al eliminar balanceo: ' + err.message);
@@ -469,10 +485,10 @@ function renderKPIs() {
     const esperadas = base.length;
     const confirmadas = base.filter(i => i.llegada_confirmada).length;
     const pendientes = esperadas - confirmadas;
-    const cajitasAprox = base.reduce((acc, i) => acc + (i.ninos || []).length, 0);
+    const cajitasAprox = base.reduce((acc, i) => acc + (i._desglose?.total || 0), 0);
     const cajasConfirmadas = base
         .filter(i => i.llegada_confirmada)
-        .reduce((acc, i) => acc + (i.cajas_balanceadas ?? (i.ninos || []).length), 0);
+        .reduce((acc, i) => acc + (i.cajas_balanceadas ?? (i._desglose?.total || 0)), 0);
 
     const etiqueta = coordinadorActivo === 'david'
         ? 'David · General'
@@ -511,11 +527,8 @@ function alternarTodosDesgloses() {
     if (filtradas.length === 0) return;
 
     const todosAbiertos = filtradas.every(ig => filasExpandidas.has(ig.id));
-    if (todosAbiertos) {
-        filtradas.forEach(ig => filasExpandidas.delete(ig.id));
-    } else {
-        filtradas.forEach(ig => filasExpandidas.add(ig.id));
-    }
+    if (todosAbiertos) filtradas.forEach(ig => filasExpandidas.delete(ig.id));
+    else filtradas.forEach(ig => filasExpandidas.add(ig.id));
     renderTablaLogistica();
 }
 
@@ -528,8 +541,9 @@ function formatearDelta(delta) {
 function renderPanelDesgloseHTML(ig, dPed, calc, bal, delta) {
     const tieneBalanceoDetallado = !!calc?.desgloseBalanceado;
     const dBal = calc?.desgloseBalanceado || null;
+    const pedidoTotal = dPed?.total ?? 0;
 
-    const reduccionTotal = bal - pedido;
+    const reduccionTotal = bal - pedidoTotal;
     const resumenTexto = reduccionTotal < 0
         ? `Reducción total de <strong>${Math.abs(reduccionTotal)}</strong> cajas respecto al pedido original.`
         : reduccionTotal > 0
@@ -556,12 +570,11 @@ function renderPanelDesgloseHTML(ig, dPed, calc, bal, delta) {
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <div>
                     <span class="badge bg-success me-1">Especificación personalizada</span>
-                    <strong class="text-dark">${sanitizarTexto(ig.nombre_iglesia)}</strong>
-                    <span class="text-muted small ms-2">Pastor: ${sanitizarTexto(ig.nombre_pastor || '')}</span>
+                    <strong class="text-dark">${safeText(ig.nombre_iglesia)}</strong>
+                    <span class="text-muted small ms-2">Pastor: ${safeText(ig.nombre_pastor || '')}</span>
                 </div>
                 <div class="small">${resumenTexto}</div>
             </div>
-
             <div class="table-responsive">
                 <table class="table table-sm table-bordered bg-white mb-0 align-middle">
                     <thead class="table-light">
@@ -576,7 +589,7 @@ function renderPanelDesgloseHTML(ig, dPed, calc, bal, delta) {
                         ${filasGrupo}
                         <tr class="table-secondary fw-bold">
                             <td>TOTAL GENERAL</td>
-                            <td class="text-center">${pedido}</td>
+                            <td class="text-center">${pedidoTotal}</td>
                             <td class="text-center text-success">${bal}</td>
                             <td class="text-center">${formatearDelta(delta)}</td>
                         </tr>
@@ -588,71 +601,77 @@ function renderPanelDesgloseHTML(ig, dPed, calc, bal, delta) {
 }
 
 function renderTablaLogistica() {
-    const filtradas = obtenerIglesiasFiltradas();
     const tbody = document.getElementById('log-tbody');
+    if (!tbody) return;
 
-    if (filtradas.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">No se encontraron iglesias con ese criterio.</td></tr>`;
-        return;
-    }
+    try {
+        const filtradas = obtenerIglesiasFiltradas();
+        if (filtradas.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">No se encontraron iglesias con ese criterio.</td></tr>`;
+            return;
+        }
 
-    tbody.innerHTML = filtradas.map((ig, idx) => {
-        const dPed = desglosarNinos(ig.ninos || []);
-        const pedido = dPed.total;
-        const calc = balanceoCalculado.get(ig.id);
-        const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
-        const delta = calc ? calc.delta : (ig.cajas_balanceadas != null ? ig.cajas_balanceadas - pedido : 0);
-        const estaAbierta = filasExpandidas.has(ig.id);
+        tbody.innerHTML = filtradas.map((ig, idx) => {
+            const dPed = ig._desglose || desglosarNinos(ig.ninos || []);
+            const pedido = dPed.total;
+            const calc = balanceoCalculado.get(ig.id);
+            const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
+            const delta = calc ? calc.delta : (ig.cajas_balanceadas != null ? ig.cajas_balanceadas - pedido : 0);
+            const estaAbierta = filasExpandidas.has(ig.id);
 
-        const badgeDelta = delta === 0
-            ? `<span class="badge bg-secondary">0</span>`
-            : delta < 0
-                ? `<span class="badge bg-danger">${delta}</span>`
-                : `<span class="badge bg-info text-dark">+${delta}</span>`;
+            const badgeDelta = delta === 0
+                ? `<span class="badge bg-secondary">0</span>`
+                : delta < 0
+                    ? `<span class="badge bg-danger">${delta}</span>`
+                    : `<span class="badge bg-info text-dark">+${delta}</span>`;
 
-        const estadoHtml = ig.llegada_confirmada
-            ? `<span class="badge bg-success">Confirmada</span><div class="small text-muted">${(ig.fecha_llegada || '').replace('T', ' ').slice(0, 16)}</div>`
-            : `<span class="badge bg-secondary">Pendiente</span>`;
+            const estadoHtml = ig.llegada_confirmada
+                ? `<span class="badge bg-success">Confirmada</span><div class="small text-muted">${safeText((ig.fecha_llegada || '').replace('T', ' ').slice(0, 16))}</div>`
+                : `<span class="badge bg-secondary">Pendiente</span>`;
 
-        const evidenciaHtml = ig.evidencia_url
-            ? `<a href="${ig.evidencia_url}" target="_blank" class="btn btn-sm btn-outline-success btn-animated">Ver foto</a>`
-            : `<span class="text-muted small">Sin foto</span>`;
+            const evidenciaHtml = ig.evidencia_url
+                ? `<a href="${safeText(ig.evidencia_url)}" target="_blank" class="btn btn-sm btn-outline-success btn-animated">Ver foto</a>`
+                : `<span class="text-muted small">Sin foto</span>`;
 
-        const botonEstado = ig.llegada_confirmada
-            ? `<button onclick="quitarConfirmacion(${ig.id})" class="btn btn-sm btn-outline-danger btn-animated me-1">Quitar</button>`
-            : `<button onclick="abrirModalLlegada(${ig.id})" class="btn btn-sm btn-success btn-animated me-1">Check-in</button>`;
+            const botonEstado = ig.llegada_confirmada
+                ? `<button onclick="quitarConfirmacion(${ig.id})" class="btn btn-sm btn-outline-danger btn-animated me-1">Quitar</button>`
+                : `<button onclick="abrirModalLlegada(${ig.id})" class="btn btn-sm btn-success btn-animated me-1">Check-in</button>`;
 
-        return `
-            <tr data-iglesia-row="${ig.id}" class="fila-iglesia-clickable ${estaAbierta ? 'is-expanded' : ''}" onclick="toggleDesgloseIglesia(event, ${ig.id})">
-                <td>${idx + 1}</td>
-                <td>
-                    <strong>${sanitizarTexto(ig.nombre_iglesia)}</strong>
-                    <span class="badge bg-dark ms-1">${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</span>
-                    <div class="small text-muted">${sanitizarTexto(ig.nombre_pastor)} · ${sanitizarTexto(ig.telefono || '')}</div>
-                </td>
-                <td class="text-center fw-bold">${pedido}</td>
-                <td class="text-center fw-bold">${bal} ${badgeDelta}</td>
-                <td class="text-center">${estadoHtml}</td>
-                <td class="text-center">${evidenciaHtml}</td>
-                <td class="text-center text-nowrap">
-                    <button onclick="toggleDesgloseIglesia(event, ${ig.id})" class="btn btn-sm btn-outline-primary btn-animated me-1" title="Ver desglose por edad y sexo">
-                        <i class="bi bi-chevron-${estaAbierta ? 'up' : 'down'}"></i> Detalle
-                    </button>
-                    ${botonEstado}
-                    <button onclick="abrirModalQR(${ig.id})" class="btn btn-sm btn-dark btn-animated">QR</button>
-                </td>
-            </tr>
-            <tr data-iglesia-detail="${ig.id}" class="detalle-balanceo-row ${estaAbierta ? 'is-open' : ''}">
-                <td colspan="7" class="p-0 border-0">
-                    <div class="detalle-balanceo-wrapper">
-                        <div class="detalle-balanceo-inner">
-                            ${renderPanelDesgloseHTML(ig, dPed, calc, bal, delta)}
+            return `
+                <tr data-iglesia-row="${ig.id}" class="fila-iglesia-clickable ${estaAbierta ? 'is-expanded' : ''}" onclick="toggleDesgloseIglesia(event, ${ig.id})">
+                    <td>${idx + 1}</td>
+                    <td>
+                        <strong>${safeText(ig.nombre_iglesia)}</strong>
+                        <span class="badge bg-dark ms-1">${safeText(nombreZonaPorId(ig.zona_id))}</span>
+                        <div class="small text-muted">${safeText(ig.nombre_pastor)} · ${safeText(ig.telefono || '')}</div>
+                    </td>
+                    <td class="text-center fw-bold">${pedido}</td>
+                    <td class="text-center fw-bold">${bal} ${badgeDelta}</td>
+                    <td class="text-center">${estadoHtml}</td>
+                    <td class="text-center">${evidenciaHtml}</td>
+                    <td class="text-center text-nowrap">
+                        <button onclick="toggleDesgloseIglesia(event, ${ig.id})" class="btn btn-sm btn-outline-primary btn-animated me-1">
+                            <i class="bi bi-chevron-${estaAbierta ? 'up' : 'down'}"></i> Detalle
+                        </button>
+                        ${botonEstado}
+                        <button onclick="abrirModalQR(${ig.id})" class="btn btn-sm btn-dark btn-animated">QR</button>
+                    </td>
+                </tr>
+                <tr data-iglesia-detail="${ig.id}" class="detalle-balanceo-row ${estaAbierta ? 'is-open' : ''}">
+                    <td colspan="7" class="p-0 border-0">
+                        <div class="detalle-balanceo-wrapper">
+                            <div class="detalle-balanceo-inner">
+                                ${renderPanelDesgloseHTML(ig, dPed, calc, bal, delta)}
+                            </div>
                         </div>
-                    </div>
-                </td>
-            </tr>
-        `;
-    }).join('');
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        console.error('Error renderTablaLogistica:', err);
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-danger py-4">Error al pintar la tabla: ${safeText(err.message || err)}</td></tr>`;
+    }
 }
 
 function abrirModalLlegada(id) {
@@ -717,12 +736,7 @@ function construirUrlQR(iglesiaId) {
 
 async function generarTarjetaQRCanvas(ig, pedido, bal, urlQR) {
     const tempDiv = document.createElement('div');
-    new QRCode(tempDiv, {
-        text: urlQR,
-        width: 260,
-        height: 260
-    });
-
+    new QRCode(tempDiv, { text: urlQR, width: 260, height: 260 });
     await new Promise(resolve => setTimeout(resolve, 120));
     const qrImg = tempDiv.querySelector('img');
     const qrCanvasSource = tempDiv.querySelector('canvas');
@@ -751,11 +765,8 @@ async function generarTarjetaQRCanvas(ig, pedido, bal, urlQR) {
     ctx.fillText(`Zona: ${nombreZonaPorId(ig.zona_id)}`, canvas.width / 2, 220);
     ctx.fillText(`Pedido: ${pedido} cajas  |  Balanceo: ${bal} cajas`, canvas.width / 2, 260);
 
-    if (qrCanvasSource) {
-        ctx.drawImage(qrCanvasSource, 170, 300, 260, 260);
-    } else if (qrImg && qrImg.complete) {
-        ctx.drawImage(qrImg, 170, 300, 260, 260);
-    }
+    if (qrCanvasSource) ctx.drawImage(qrCanvasSource, 170, 300, 260, 260);
+    else if (qrImg && qrImg.complete) ctx.drawImage(qrImg, 170, 300, 260, 260);
 
     ctx.fillStyle = '#495057';
     ctx.font = '18px Segoe UI, sans-serif';
@@ -775,9 +786,7 @@ async function descargarImagenQRActual() {
 }
 
 async function copiarImagenQRAlPortapapeles(canvas) {
-    if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-        return false;
-    }
+    if (!navigator.clipboard || typeof ClipboardItem === 'undefined') return false;
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     if (!blob) return false;
     try {
@@ -792,7 +801,7 @@ function abrirModalQR(id) {
     const ig = logIglesias.find(x => x.id === id);
     if (!ig) return;
 
-    const dPed = desglosarNinos(ig.ninos || []);
+    const dPed = ig._desglose || desglosarNinos(ig.ninos || []);
     const pedido = dPed.total;
     const calc = balanceoCalculado.get(ig.id);
     const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
@@ -801,19 +810,15 @@ function abrirModalQR(id) {
 
     const body = document.getElementById('qr-modal-body');
     body.innerHTML = `
-        <p class="mb-1"><strong>Iglesia:</strong> ${sanitizarTexto(ig.nombre_iglesia)}</p>
-        <p class="mb-1"><strong>Zona:</strong> ${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</p>
-        <p class="mb-1"><strong>Pastor:</strong> ${sanitizarTexto(ig.nombre_pastor)}</p>
+        <p class="mb-1"><strong>Iglesia:</strong> ${safeText(ig.nombre_iglesia)}</p>
+        <p class="mb-1"><strong>Zona:</strong> ${safeText(nombreZonaPorId(ig.zona_id))}</p>
+        <p class="mb-1"><strong>Pastor:</strong> ${safeText(ig.nombre_pastor)}</p>
         <p class="mb-1"><strong>Concentrado pedido:</strong> ${pedido} cajas</p>
         <p class="mb-3"><strong>Nuevo balanceo:</strong> <span class="badge bg-success fs-6">${bal} cajas</span></p>
         <div id="qr-canvas" class="d-flex justify-content-center my-3"></div>
     `;
 
-    new QRCode(document.getElementById('qr-canvas'), {
-        text: urlQR,
-        width: 210,
-        height: 210
-    });
+    new QRCode(document.getElementById('qr-canvas'), { text: urlQR, width: 210, height: 210 });
 
     const mensajeTexto =
         `¡Dios le bendiga Pastor ${ig.nombre_pastor}!\n` +
@@ -826,33 +831,14 @@ function abrirModalQR(id) {
     document.getElementById('btn-qr-wa').onclick = async () => {
         const canvas = await generarTarjetaQRCanvas(ig, pedido, bal, urlQR);
         const copiado = await copiarImagenQRAlPortapapeles(canvas);
-
         if (copiado) {
             alert('Imagen QR copiada al portapapeles. Se abrirá WhatsApp; pega la imagen con Ctrl + V junto al mensaje.');
-        } else if (navigator.clipboard?.writeText) {
-            try {
-                await navigator.clipboard.writeText(mensajeTexto);
-            } catch (_) {
-                // Ignorar si el navegador bloquea el portapapeles
-            }
         }
-
         const waUrl = waTel ? `https://wa.me/${waTel}?text=${msg}` : `https://wa.me/?text=${msg}`;
         window.open(waUrl, '_blank');
     };
 
     new bootstrap.Modal(document.getElementById('modalQR')).show();
-}
-
-function normalizarGenero(genero) {
-    const g = normalizarBusqueda(genero);
-    if (g.startsWith('nin') && g.endsWith('a')) return 'nina';
-    if (g.startsWith('nin') && g.endsWith('o')) return 'nino';
-    return g;
-}
-
-function normalizarRango(rango) {
-    return String(rango || '').replace(/\s+/g, '').trim();
 }
 
 async function renderVistaPublicaQR(iglesiaId) {
@@ -863,7 +849,7 @@ async function renderVistaPublicaQR(iglesiaId) {
 
     const { data: ig, error } = await _supabase
         .from('iglesias')
-        .select('*, ninos(*)')
+        .select('*, ninos(genero, rango_edad)')
         .eq('id', iglesiaId)
         .single();
 
@@ -872,8 +858,7 @@ async function renderVistaPublicaQR(iglesiaId) {
         return;
     }
 
-    const ninos = ig.ninos || [];
-    const d = desglosarNinos(ninos);
+    const d = desglosarNinos(ig.ninos || []);
     const totNinas = d.ninas_2_4 + d.ninas_5_9 + d.ninas_10_14;
     const totNinos = d.ninos_2_4 + d.ninos_5_9 + d.ninos_10_14;
     const tot24 = d.ninas_2_4 + d.ninos_2_4;
@@ -887,54 +872,28 @@ async function renderVistaPublicaQR(iglesiaId) {
             <img src="img/logo.jpg" class="rounded-circle logo-inicio mb-2" onerror="this.style.display='none'">
             <h3 class="text-title-green h4 fw-bold mb-0">Resumen de Concentrado y Balanceo</h3>
         </div>
-        <p class="mb-1 fs-5"><strong>Iglesia:</strong> ${sanitizarTexto(ig.nombre_iglesia)}</p>
-        <p class="mb-1 fs-5"><strong>Zona:</strong> ${sanitizarTexto(nombreZonaPorId(ig.zona_id))}</p>
-        <p class="mb-1 fs-5"><strong>Pastor:</strong> ${sanitizarTexto(ig.nombre_pastor)}</p>
-        <p class="mb-1 fs-5"><strong>Teléfono:</strong> ${sanitizarTexto(ig.telefono || '')}</p>
-        <p class="mb-3 fs-5"><strong>Municipio:</strong> ${sanitizarTexto(ig.municipio_estado || '')}</p>
-
+        <p class="mb-1 fs-5"><strong>Iglesia:</strong> ${safeText(ig.nombre_iglesia)}</p>
+        <p class="mb-1 fs-5"><strong>Zona:</strong> ${safeText(nombreZonaPorId(ig.zona_id))}</p>
+        <p class="mb-1 fs-5"><strong>Pastor:</strong> ${safeText(ig.nombre_pastor)}</p>
+        <p class="mb-1 fs-5"><strong>Teléfono:</strong> ${safeText(ig.telefono || '')}</p>
+        <p class="mb-3 fs-5"><strong>Municipio:</strong> ${safeText(ig.municipio_estado || '')}</p>
         <div class="table-responsive mb-3">
             <table class="table table-bordered text-center align-middle mb-0 bg-white">
                 <thead class="table-light">
-                    <tr>
-                        <th class="fw-bold">EDAD</th>
-                        <th class="fw-bold">2-4</th>
-                        <th class="fw-bold">5-9</th>
-                        <th class="fw-bold">10-14</th>
-                        <th class="fw-bold">TOT</th>
-                    </tr>
+                    <tr><th>EDAD</th><th>2-4</th><th>5-9</th><th>10-14</th><th>TOT</th></tr>
                 </thead>
                 <tbody>
-                    <tr>
-                        <td class="fw-bold">NIÑAS</td>
-                        <td>${d.ninas_2_4}</td>
-                        <td>${d.ninas_5_9}</td>
-                        <td>${d.ninas_10_14}</td>
-                        <td class="fw-bold">${totNinas}</td>
-                    </tr>
-                    <tr>
-                        <td class="fw-bold">NIÑOS</td>
-                        <td>${d.ninos_2_4}</td>
-                        <td>${d.ninos_5_9}</td>
-                        <td>${d.ninos_10_14}</td>
-                        <td class="fw-bold">${totNinos}</td>
-                    </tr>
-                    <tr>
-                        <td class="fw-bold">TOTAL</td>
-                        <td class="fw-bold">${tot24}</td>
-                        <td class="fw-bold">${tot59}</td>
-                        <td class="fw-bold">${tot1014}</td>
-                        <td class="fw-bold">${pedido}</td>
-                    </tr>
+                    <tr><td class="fw-bold">NIÑAS</td><td>${d.ninas_2_4}</td><td>${d.ninas_5_9}</td><td>${d.ninas_10_14}</td><td class="fw-bold">${totNinas}</td></tr>
+                    <tr><td class="fw-bold">NIÑOS</td><td>${d.ninos_2_4}</td><td>${d.ninos_5_9}</td><td>${d.ninos_10_14}</td><td class="fw-bold">${totNinos}</td></tr>
+                    <tr><td class="fw-bold">TOTAL</td><td class="fw-bold">${tot24}</td><td class="fw-bold">${tot59}</td><td class="fw-bold">${tot1014}</td><td class="fw-bold">${pedido}</td></tr>
                 </tbody>
             </table>
         </div>
-
         <div class="p-3 bg-light rounded border mb-0">
             <div><strong>Concentrado original:</strong> ${pedido} (2-4: ${tot24}, 5-9: ${tot59}, 10-14: ${tot1014})</div>
             <div class="mt-1"><strong>Balanceo asignado:</strong> <span class="badge bg-success">${bal} cajas</span></div>
             <div class="mt-1"><strong>Llegada:</strong> ${ig.llegada_confirmada ? 'Confirmada' : 'Pendiente'}</div>
         </div>
-        ${ig.evidencia_url ? `<img src="${ig.evidencia_url}" class="img-fluid rounded mt-3" alt="Evidencia">` : ''}
+        ${ig.evidencia_url ? `<img src="${safeText(ig.evidencia_url)}" class="img-fluid rounded mt-3" alt="Evidencia">` : ''}
     `;
 }
