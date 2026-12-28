@@ -1,40 +1,85 @@
+let adminFiltroDebounceTimer = null;
+
+function renderSkeletonTarjetasAdmin() {
+    const tarjetasTotales = document.getElementById('tarjetas-totales');
+    if (!tarjetasTotales) return;
+    tarjetasTotales.innerHTML = Array.from({ length: 6 }).map(() => `
+        <div class="col-12 col-md-4">
+            <div class="skeleton-card">
+                <div class="skeleton-shimmer skeleton-line sm"></div>
+                <div class="skeleton-shimmer skeleton-line lg mb-0"></div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function renderSkeletonCatalogoAdmin(cantidad = 4) {
+    const contenedorCatalogo = document.getElementById('lista-iglesias-catalogo');
+    if (!contenedorCatalogo) return;
+    contenedorCatalogo.innerHTML = Array.from({ length: cantidad }).map(() => `
+        <div class="col-md-6">
+            <div class="skeleton-card">
+                <div class="skeleton-shimmer skeleton-line sm" style="height:20px;border-radius:999px;"></div>
+                <div class="skeleton-shimmer skeleton-line lg"></div>
+                <div class="skeleton-shimmer skeleton-line md"></div>
+                <div class="skeleton-shimmer skeleton-line sm mb-0"></div>
+            </div>
+        </div>
+    `).join('');
+}
+
 async function verificarLogin() {
     const zonaId = parseInt(document.getElementById('login-zona').value, 10);
     const pass = document.getElementById('login-pass').value.trim();
+    const btnLogin = document.getElementById('btn-login-admin');
 
     if (isNaN(zonaId)) {
         alert('Seleccione una zona válida.');
         return;
     }
 
-    const zonaCatalogo = ZONAS_CATALOGO.find(z => z.id === zonaId);
-    let nombreZona = zonaCatalogo ? zonaCatalogo.nombre : `Zona ${zonaId}`;
-    let passValido = false;
-
-    const { data, error } = await _supabase
-        .from('zonas')
-        .select('*')
-        .eq('id', zonaId)
-        .single();
-
-    if (!error && data) {
-        nombreZona = data.nombre_zona || nombreZona;
-        if (data.password_admin === pass || pass === MASTER_ADMIN_PASS) {
-            passValido = true;
-        }
-    } else if (zonaCatalogo && (pass === zonaCatalogo.pass || pass === MASTER_ADMIN_PASS)) {
-        passValido = true;
+    if (btnLogin) {
+        btnLogin.disabled = true;
+        btnLogin.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span> Verificando acceso...`;
     }
 
-    if (passValido) {
-        zonaActualId = zonaId;
-        document.getElementById('titulo-zona-admin').innerHTML = `<i class="bi bi-speedometer2 me-2"></i>Panel de Administración`;
-        document.getElementById('subtitulo-zona').innerText = `Zona activa: ${nombreZona.toUpperCase()}`;
-        document.getElementById('admin-login').classList.add('d-none');
-        document.getElementById('admin-dashboard').classList.remove('d-none');
-        cargarDatosAdmin();
-    } else {
-        alert('Contraseña incorrecta para esta zona.');
+    try {
+        const zonaCatalogo = ZONAS_CATALOGO.find(z => z.id === zonaId);
+        let nombreZona = zonaCatalogo ? zonaCatalogo.nombre : `Zona ${zonaId}`;
+        let passValido = false;
+
+        const { data, error } = await _supabase
+            .from('zonas')
+            .select('*')
+            .eq('id', zonaId)
+            .single();
+
+        if (!error && data) {
+            nombreZona = data.nombre_zona || nombreZona;
+            if (data.password_admin === pass || pass === MASTER_ADMIN_PASS) {
+                passValido = true;
+            }
+        } else if (zonaCatalogo && (pass === zonaCatalogo.pass || pass === MASTER_ADMIN_PASS)) {
+            passValido = true;
+        }
+
+        if (passValido) {
+            zonaActualId = zonaId;
+            document.getElementById('titulo-zona-admin').innerHTML = `<i class="bi bi-speedometer2 me-2"></i>Panel de Administración`;
+            document.getElementById('subtitulo-zona').innerText = `Zona activa: ${nombreZona.toUpperCase()}`;
+            document.getElementById('admin-login').classList.add('d-none');
+            document.getElementById('admin-dashboard').classList.remove('d-none');
+            renderSkeletonTarjetasAdmin();
+            renderSkeletonCatalogoAdmin(4);
+            await cargarDatosAdmin();
+        } else {
+            alert('Contraseña incorrecta para esta zona.');
+        }
+    } finally {
+        if (btnLogin) {
+            btnLogin.disabled = false;
+            btnLogin.innerHTML = `<i class="bi bi-box-arrow-in-right me-1"></i> Entrar al Panel`;
+        }
     }
 }
 
@@ -47,6 +92,9 @@ function cerrarSesion() {
 
 async function cargarDatosAdmin() {
     if (!zonaActualId) return;
+    renderSkeletonTarjetasAdmin();
+    renderSkeletonCatalogoAdmin(4);
+
     const { data: iglesias, error } = await _supabase
         .from('iglesias')
         .select('*, ninos(*)')
@@ -57,8 +105,31 @@ async function cargarDatosAdmin() {
         return;
     }
 
-    datosIglesiasZona = iglesias;
+    datosIglesiasZona = iglesias || [];
     filtrarIglesias();
+}
+
+function actualizarBotonLimpiarBusqueda() {
+    const input = document.getElementById('buscador-iglesias');
+    const btn = document.getElementById('btn-limpiar-busqueda');
+    if (!input || !btn) return;
+    btn.classList.toggle('d-none', input.value.trim() === '');
+}
+
+function limpiarBusquedaRapida() {
+    const input = document.getElementById('buscador-iglesias');
+    if (input) input.value = '';
+    actualizarBotonLimpiarBusqueda();
+    filtrarIglesias();
+}
+
+function onBuscarIglesiasInput() {
+    actualizarBotonLimpiarBusqueda();
+    renderSkeletonCatalogoAdmin(4);
+    clearTimeout(adminFiltroDebounceTimer);
+    adminFiltroDebounceTimer = setTimeout(() => {
+        filtrarIglesias();
+    }, 150);
 }
 
 function limpiarFiltros() {
@@ -66,6 +137,7 @@ function limpiarFiltros() {
     document.getElementById('filtro-fecha-inicio').value = '';
     document.getElementById('filtro-fecha-fin').value = '';
     document.getElementById('filtro-orden').value = 'nombre-asc';
+    actualizarBotonLimpiarBusqueda();
     filtrarIglesias();
 }
 
@@ -95,7 +167,7 @@ function filtrarIglesias() {
     filtradas.sort((a, b) => {
         if (orden === 'nombre-asc') return a.nombre_iglesia.localeCompare(b.nombre_iglesia, 'es', { sensitivity: 'base' });
         if (orden === 'fecha-reciente') return new Date(b.fecha_entrega) - new Date(a.fecha_entrega);
-        if (orden === 'infantes-mayor') return b.ninos.length - a.ninos.length;
+        if (orden === 'infantes-mayor') return (b.ninos || []).length - (a.ninos || []).length;
         return 0;
     });
 
@@ -146,7 +218,7 @@ function renderizarDashboard(listaIglesias) {
     }
 
     listaIglesias.forEach(iglesia => {
-        let totalIglesia = iglesia.ninos.length;
+        let totalIglesia = (iglesia.ninos || []).length;
 
         const colDiv = document.createElement('div');
         colDiv.className = 'col-md-6';
@@ -250,12 +322,13 @@ function verDetalleIglesia(id) {
     document.getElementById('vista-admin').classList.add('d-none');
     document.getElementById('vista-detalle').classList.remove('d-none');
 
-    let ninas24 = iglesiaSeleccionada.ninos.filter(n => n.genero === 'niña' && n.rango_edad === '2-4');
-    let ninos24 = iglesiaSeleccionada.ninos.filter(n => n.genero === 'niño' && n.rango_edad === '2-4');
-    let ninas59 = iglesiaSeleccionada.ninos.filter(n => n.genero === 'niña' && n.rango_edad === '5-9');
-    let ninos59 = iglesiaSeleccionada.ninos.filter(n => n.genero === 'niño' && n.rango_edad === '5-9');
-    let ninas1014 = iglesiaSeleccionada.ninos.filter(n => n.genero === 'niña' && n.rango_edad === '10-14');
-    let ninos1014 = iglesiaSeleccionada.ninos.filter(n => n.genero === 'niño' && n.rango_edad === '10-14');
+    const ninos = iglesiaSeleccionada.ninos || [];
+    let ninas24 = ninos.filter(n => n.genero === 'niña' && n.rango_edad === '2-4');
+    let ninos24 = ninos.filter(n => n.genero === 'niño' && n.rango_edad === '2-4');
+    let ninas59 = ninos.filter(n => n.genero === 'niña' && n.rango_edad === '5-9');
+    let ninos59 = ninos.filter(n => n.genero === 'niño' && n.rango_edad === '5-9');
+    let ninas1014 = ninos.filter(n => n.genero === 'niña' && n.rango_edad === '10-14');
+    let ninos1014 = ninos.filter(n => n.genero === 'niño' && n.rango_edad === '10-14');
 
     let totalNinas = ninas24.length + ninas59.length + ninas1014.length;
     let totalNinos = ninos24.length + ninos59.length + ninos1014.length;
@@ -459,7 +532,7 @@ function actualizarMensajeWhatsApp() {
         msg += `Le enviamos un atento recordatorio respecto a la entrega del listado nominal y concentrado de su iglesia *${iglesia}*.\n\n`;
     } else if (tipo === 'confirmacion') {
         bloqueFaltantes.classList.add('d-none');
-        msg += `Le confirmamos que hemos recibido satisfactoriamente el concentrado general de su iglesia *${iglesia}* con un total de *${iglesiaSeleccionada.ninos.length}* niños registrados.\n\n`;
+        msg += `Le confirmamos que hemos recibido satisfactoriamente el concentrado general de su iglesia *${iglesia}* con un total de *${(iglesiaSeleccionada.ninos || []).length}* niños registrados.\n\n`;
     }
 
     if (nota) {
@@ -507,7 +580,7 @@ function abrirModalEdicionIglesia() {
     document.getElementById('edit_fecha_entrega').value = iglesiaSeleccionada.fecha_entrega;
 
     CATEGORIAS_EDAD.forEach(cat => {
-        const nombresCat = iglesiaSeleccionada.ninos
+        const nombresCat = (iglesiaSeleccionada.ninos || [])
             .filter(n => n.genero === cat.genero && n.rango_edad === cat.rango)
             .map(n => n.nombre_completo);
 
