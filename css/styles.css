@@ -1,3 +1,10 @@
+:root {
+    --sp-green: #198754;
+    --sp-green-dark: #146c43;
+    --sp-crimson-dark: #400005;
+    --sp-gold: #FFDA03;
+}
+
 body {
     background: linear-gradient(135deg, #7a0010 0%, #b3001b 50%, #52000a 100%);
     background-attachment: fixed;
@@ -7,31 +14,149 @@ body {
 }
 
 .card-custom {
-    background-color: rgba(255, 255, 255, 0.95);
+    background-color: rgba(255, 255, 255, 0.96);
     color: #212529;
     border-radius: 1rem;
     box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
-    border: 2px solid #198754;
+    border: 2px solid var(--sp-green);
+    animation: fadeUpCard 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fadeUpCard {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
 .navbar-custom {
-    background-color: #400005 !important;
-    border-bottom: 3px solid #198754;
+    background-color: var(--sp-crimson-dark) !important;
+    border-bottom: 3px solid var(--sp-green);
 }
 
+/* Botones con animación de brillo, elevación y pulsación */
 .btn-animated {
-    transition: all 0.2s ease-in-out;
-    transform: scale(1);
+    position: relative;
+    overflow: hidden;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, filter 0.2s ease;
+    transform: translateY(0) scale(1);
+    will-change: transform;
 }
 
-.btn-animated:hover {
-    transform: scale(1.03);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+.btn-animated::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -120%;
+    width: 60%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+    transform: skewX(-22deg);
+    transition: left 0.55s ease;
+    pointer-events: none;
 }
 
-.btn-animated:active {
-    transform: scale(0.97);
+.btn-animated:hover:not(:disabled) {
+    transform: translateY(-2px) scale(1.02);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.24);
 }
+
+.btn-animated:hover:not(:disabled)::after {
+    left: 140%;
+}
+
+.btn-animated:active:not(:disabled) {
+    transform: translateY(0) scale(0.96);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+/* Búsqueda estética */
+.search-box-glass {
+    background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    border: 1.5px solid #cbd5e1;
+    border-radius: 0.9rem;
+    padding: 0.25rem 0.5rem;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.search-box-glass:focus-within {
+    border-color: var(--sp-green);
+    box-shadow: 0 0 0 0.24rem rgba(25, 135, 84, 0.18), 0 8px 20px rgba(25, 135, 84, 0.12);
+    transform: translateY(-1px);
+}
+
+.search-box-glass .form-control {
+    border: 0;
+    background: transparent;
+    box-shadow: none !important;
+}
+
+/* Login estético */
+.login-card-premium {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(165deg, rgba(255, 255, 255, 0.98) 0%, rgba(240, 253, 244, 0.97) 100%);
+    border: 2px solid var(--sp-green);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.38);
+}
+
+.login-card-premium::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 6px;
+    background: linear-gradient(90deg, var(--sp-green), var(--sp-gold), var(--sp-green));
+}
+
+.login-card-premium .form-control:focus,
+.login-card-premium .form-select:focus {
+    border-color: var(--sp-green);
+    box-shadow: 0 0 0 0.22rem rgba(25, 135, 84, 0.2);
+}
+
+/* Skeletons de carga antes de mostrar datos */
+.skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: #e2e8f0;
+    border-radius: 0.65rem;
+}
+
+.skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.68), transparent);
+    animation: skeletonSweep 1.35s infinite ease-in-out;
+}
+
+@keyframes skeletonSweep {
+    100% {
+        transform: translateX(100%);
+    }
+}
+
+.skeleton-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem;
+    padding: 1rem;
+}
+
+.skeleton-line {
+    height: 14px;
+    margin-bottom: 10px;
+}
+
+.skeleton-line.sm { width: 42%; }
+.skeleton-line.md { width: 72%; }
+.skeleton-line.lg { width: 92%; height: 20px; }
 
 .btn-trasladar {
     background-color: #6d28d9;
@@ -58,7 +183,7 @@ body {
 }
 
 .text-title-green {
-    color: #198754;
+    color: var(--sp-green);
     font-weight: 700;
 }
 
@@ -96,7 +221,7 @@ body {
 }
 
 .input-perimetro:focus {
-    border-color: #198754;
+    border-color: var(--sp-green);
     box-shadow: 0 0 0 0.2rem rgba(25, 135, 84, 0.25);
     outline: none;
 }
@@ -108,7 +233,6 @@ body {
     font-size: 0.85rem;
 }
 
-/* Zona de Escaneo OCR (Sin API) */
 .ocr-dropzone {
     background-color: #0b132b;
     border: 2.5px dashed #00d4ff;
@@ -123,12 +247,12 @@ body {
 .ocr-dropzone:hover,
 .ocr-dropzone.dragover {
     background-color: #132046;
-    border-color: #FFDA03;
+    border-color: var(--sp-gold);
     transform: scale(1.01);
 }
 
 .ocr-title {
-    color: #FFDA03;
+    color: var(--sp-gold);
     font-weight: 800;
     letter-spacing: 0.5px;
     margin-bottom: 0.35rem;
