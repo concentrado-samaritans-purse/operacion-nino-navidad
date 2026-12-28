@@ -263,3 +263,33 @@ body {
     font-size: 0.9rem;
     margin-bottom: 0;
 }
+
+/* Animación suave de acordeón para el desglose por iglesia */
+.detalle-balanceo-wrapper {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+}
+
+.detalle-balanceo-row.is-open .detalle-balanceo-wrapper {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+
+.detalle-balanceo-inner {
+    overflow: hidden;
+}
+
+.fila-iglesia-clickable {
+    cursor: pointer;
+    transition: background-color 0.18s ease, transform 0.15s ease;
+}
+
+.fila-iglesia-clickable:hover {
+    background-color: rgba(25, 135, 84, 0.06) !important;
+}
+
+.fila-iglesia-clickable.is-expanded {
+    background-color: rgba(25, 135, 84, 0.1) !important;
+}
