@@ -19,12 +19,12 @@ const COORDINADORES_ZONAS = {
 };
 
 const CATEGORIAS_LOG = [
-    { key: 'ninas_2_4', label: '👧 2-4', genero: 'nina', rango: '2-4' },
-    { key: 'ninos_2_4', label: '👦 2-4', genero: 'nino', rango: '2-4' },
-    { key: 'ninas_5_9', label: '👧 5-9', genero: 'nina', rango: '5-9' },
-    { key: 'ninos_5_9', label: '👦 5-9', genero: 'nino', rango: '5-9' },
-    { key: 'ninas_10_14', label: '👧 10-14', genero: 'nina', rango: '10-14' },
-    { key: 'ninos_10_14', label: '👦 10-14', genero: 'nino', rango: '10-14' }
+    { key: 'ninas_2_4', label: '👧 Niñas 2-4', genero: 'nina', rango: '2-4' },
+    { key: 'ninos_2_4', label: '👦 Niños 2-4', genero: 'nino', rango: '2-4' },
+    { key: 'ninas_5_9', label: '👧 Niñas 5-9', genero: 'nina', rango: '5-9' },
+    { key: 'ninos_5_9', label: '👦 Niños 5-9', genero: 'nino', rango: '5-9' },
+    { key: 'ninas_10_14', label: '👧 Niñas 10-14', genero: 'nina', rango: '10-14' },
+    { key: 'ninos_10_14', label: '👦 Niños 10-14', genero: 'nino', rango: '10-14' }
 ];
 
 let coordinadorActivo = 'general';
@@ -32,6 +32,7 @@ let logIglesias = [];
 let iglesiaLlegadaId = null;
 let iglesiaQRActual = null;
 let balanceoCalculado = new Map(); // iglesiaId -> { pedido, balanceado, delta, desglosePedido, desgloseBalanceado }
+let filasExpandidas = new Set(); // iglesiaId desplegada con animación
 let buscarDebounceTimer = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -101,10 +102,10 @@ function renderSkeletonTablaLogistica(filas = 5) {
                 <div class="skeleton-shimmer skeleton-line sm mb-0"></div>
             </td>
             <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:22px;width:44px;"></div></td>
-            <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:28px;width:140px;"></div></td>
+            <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:24px;width:72px;"></div></td>
             <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:24px;width:92px;"></div></td>
             <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:28px;width:72px;"></div></td>
-            <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:30px;width:110px;"></div></td>
+            <td class="text-center"><div class="skeleton-shimmer mx-auto" style="height:30px;width:155px;"></div></td>
         </tr>
     `).join('');
 }
@@ -488,6 +489,104 @@ function renderKPIs() {
     `;
 }
 
+function toggleDesgloseIglesia(event, id) {
+    if (event && event.target.closest('button, a, input, select')) return;
+
+    const mainRow = document.querySelector(`tr[data-iglesia-row="${id}"]`);
+    const detailRow = document.querySelector(`tr[data-iglesia-detail="${id}"]`);
+
+    if (filasExpandidas.has(id)) {
+        filasExpandidas.delete(id);
+        mainRow?.classList.remove('is-expanded');
+        detailRow?.classList.remove('is-open');
+    } else {
+        filasExpandidas.add(id);
+        mainRow?.classList.add('is-expanded');
+        detailRow?.classList.add('is-open');
+    }
+}
+
+function alternarTodosDesgloses() {
+    const filtradas = obtenerIglesiasFiltradas();
+    if (filtradas.length === 0) return;
+
+    const todosAbiertos = filtradas.every(ig => filasExpandidas.has(ig.id));
+    if (todosAbiertos) {
+        filtradas.forEach(ig => filasExpandidas.delete(ig.id));
+    } else {
+        filtradas.forEach(ig => filasExpandidas.add(ig.id));
+    }
+    renderTablaLogistica();
+}
+
+function formatearDelta(delta) {
+    if (delta === 0) return '<span class="text-muted fw-semibold">0</span>';
+    if (delta < 0) return `<span class="text-danger fw-bold">${delta}</span>`;
+    return `<span class="text-success fw-bold">+${delta}</span>`;
+}
+
+function renderPanelDesgloseHTML(ig, dPed, calc, bal, delta) {
+    const tieneBalanceoDetallado = !!calc?.desgloseBalanceado;
+    const dBal = calc?.desgloseBalanceado || null;
+
+    const reduccionTotal = bal - pedido;
+    const resumenTexto = reduccionTotal < 0
+        ? `Reducción total de <strong>${Math.abs(reduccionTotal)}</strong> cajas respecto al pedido original.`
+        : reduccionTotal > 0
+            ? `Incremento total de <strong>+${reduccionTotal}</strong> cajas respecto al pedido original.`
+            : `Sin cambios respecto al pedido original (<strong>0</strong> cajas de diferencia).`;
+
+    const filasGrupo = CATEGORIAS_LOG.map(cat => {
+        const pedVal = dPed[cat.key] || 0;
+        const balVal = tieneBalanceoDetallado ? (dBal[cat.key] || 0) : pedVal;
+        const diffVal = balVal - pedVal;
+
+        return `
+            <tr>
+                <td class="fw-semibold">${cat.label}</td>
+                <td class="text-center">${pedVal}</td>
+                <td class="text-center fw-bold text-success">${tieneBalanceoDetallado ? balVal : `${balVal} <span class="text-muted fw-normal">(sin balancear)</span>`}</td>
+                <td class="text-center">${tieneBalanceoDetallado ? formatearDelta(diffVal) : '<span class="text-muted">—</span>'}</td>
+            </tr>
+        `;
+    }).join('');
+
+    return `
+        <div class="p-3 bg-light rounded-3 border my-1">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                    <span class="badge bg-success me-1">Especificación personalizada</span>
+                    <strong class="text-dark">${sanitizarTexto(ig.nombre_iglesia)}</strong>
+                    <span class="text-muted small ms-2">Pastor: ${sanitizarTexto(ig.nombre_pastor || '')}</span>
+                </div>
+                <div class="small">${resumenTexto}</div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered bg-white mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Grupo (Sexo y Edad)</th>
+                            <th class="text-center">Pedido</th>
+                            <th class="text-center">Balanceado</th>
+                            <th class="text-center">Diferencia / Reducción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filasGrupo}
+                        <tr class="table-secondary fw-bold">
+                            <td>TOTAL GENERAL</td>
+                            <td class="text-center">${pedido}</td>
+                            <td class="text-center text-success">${bal}</td>
+                            <td class="text-center">${formatearDelta(delta)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+}
+
 function renderTablaLogistica() {
     const filtradas = obtenerIglesiasFiltradas();
     const tbody = document.getElementById('log-tbody');
@@ -503,16 +602,13 @@ function renderTablaLogistica() {
         const calc = balanceoCalculado.get(ig.id);
         const bal = calc ? calc.balanceado : (ig.cajas_balanceadas ?? pedido);
         const delta = calc ? calc.delta : (ig.cajas_balanceadas != null ? ig.cajas_balanceadas - pedido : 0);
+        const estaAbierta = filasExpandidas.has(ig.id);
 
         const badgeDelta = delta === 0
             ? `<span class="badge bg-secondary">0</span>`
             : delta < 0
                 ? `<span class="badge bg-danger">${delta}</span>`
                 : `<span class="badge bg-info text-dark">+${delta}</span>`;
-
-        const desgloseHtml = calc?.desgloseBalanceado
-            ? `<div class="small text-success mt-1">Bal: 👧2-4:${calc.desgloseBalanceado.ninas_2_4} 👦2-4:${calc.desgloseBalanceado.ninos_2_4} 👧5-9:${calc.desgloseBalanceado.ninas_5_9} 👦5-9:${calc.desgloseBalanceado.ninos_5_9} 👧10-14:${calc.desgloseBalanceado.ninas_10_14} 👦10-14:${calc.desgloseBalanceado.ninos_10_14}</div>`
-            : `<div class="small text-muted mt-1">Ped: 👧2-4:${dPed.ninas_2_4} 👦2-4:${dPed.ninos_2_4} 👧5-9:${dPed.ninas_5_9} 👦5-9:${dPed.ninos_5_9} 👧10-14:${dPed.ninas_10_14} 👦10-14:${dPed.ninos_10_14}</div>`;
 
         const estadoHtml = ig.llegada_confirmada
             ? `<span class="badge bg-success">Confirmada</span><div class="small text-muted">${(ig.fecha_llegada || '').replace('T', ' ').slice(0, 16)}</div>`
@@ -527,7 +623,7 @@ function renderTablaLogistica() {
             : `<button onclick="abrirModalLlegada(${ig.id})" class="btn btn-sm btn-success btn-animated me-1">Check-in</button>`;
 
         return `
-            <tr>
+            <tr data-iglesia-row="${ig.id}" class="fila-iglesia-clickable ${estaAbierta ? 'is-expanded' : ''}" onclick="toggleDesgloseIglesia(event, ${ig.id})">
                 <td>${idx + 1}</td>
                 <td>
                     <strong>${sanitizarTexto(ig.nombre_iglesia)}</strong>
@@ -535,12 +631,24 @@ function renderTablaLogistica() {
                     <div class="small text-muted">${sanitizarTexto(ig.nombre_pastor)} · ${sanitizarTexto(ig.telefono || '')}</div>
                 </td>
                 <td class="text-center fw-bold">${pedido}</td>
-                <td class="text-center fw-bold">${bal} ${badgeDelta}${desgloseHtml}</td>
+                <td class="text-center fw-bold">${bal} ${badgeDelta}</td>
                 <td class="text-center">${estadoHtml}</td>
                 <td class="text-center">${evidenciaHtml}</td>
                 <td class="text-center text-nowrap">
+                    <button onclick="toggleDesgloseIglesia(event, ${ig.id})" class="btn btn-sm btn-outline-primary btn-animated me-1" title="Ver desglose por edad y sexo">
+                        <i class="bi bi-chevron-${estaAbierta ? 'up' : 'down'}"></i> Detalle
+                    </button>
                     ${botonEstado}
                     <button onclick="abrirModalQR(${ig.id})" class="btn btn-sm btn-dark btn-animated">QR</button>
+                </td>
+            </tr>
+            <tr data-iglesia-detail="${ig.id}" class="detalle-balanceo-row ${estaAbierta ? 'is-open' : ''}">
+                <td colspan="7" class="p-0 border-0">
+                    <div class="detalle-balanceo-wrapper">
+                        <div class="detalle-balanceo-inner">
+                            ${renderPanelDesgloseHTML(ig, dPed, calc, bal, delta)}
+                        </div>
+                    </div>
                 </td>
             </tr>
         `;
