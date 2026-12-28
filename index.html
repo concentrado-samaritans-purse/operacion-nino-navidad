@@ -85,7 +85,7 @@
                         <div class="fs-1 mb-1">📷</div>
                         <h5 class="ocr-title">ESCANEAR CAPTURAS GEMINI</h5>
                         <p class="ocr-subtitle mb-3">Arrastra una o varias capturas aquí, presiona <strong>Ctrl + V</strong> o usa el botón inferior</p>
-                        <button type="button" id="btn-seleccionar-captura" class="btn btn-warning fw-bold btn-sm px-3 shadow-sm">
+                        <button type="button" id="btn-seleccionar-captura" class="btn btn-warning btn-animated fw-bold btn-sm px-3 shadow-sm">
                             <i class="bi bi-images me-1"></i> Seleccionar Capturas de Pantalla
                         </button>
                     </div>
@@ -96,13 +96,13 @@
                         <p class="small text-info mb-3" id="ocr-contador-imagenes">0 imágenes listas para escanear</p>
 
                         <div class="d-flex justify-content-center gap-2 flex-wrap">
-                            <button type="button" id="btn-iniciar-escaneo" class="btn btn-warning fw-bold px-4 shadow">
+                            <button type="button" id="btn-iniciar-escaneo" class="btn btn-warning btn-animated fw-bold px-4 shadow">
                                 <i class="bi bi-cpu-fill me-1"></i> Escanear Todas y Rellenar
                             </button>
-                            <button type="button" id="btn-agregar-mas-capturas" class="btn btn-outline-info btn-sm">
+                            <button type="button" id="btn-agregar-mas-capturas" class="btn btn-outline-info btn-animated btn-sm">
                                 <i class="bi bi-plus-circle me-1"></i> Agregar más
                             </button>
-                            <button type="button" id="btn-limpiar-capturas" class="btn btn-outline-light btn-sm">
+                            <button type="button" id="btn-limpiar-capturas" class="btn btn-outline-light btn-animated btn-sm">
                                 <i class="bi bi-trash me-1"></i> Limpiar lista
                             </button>
                         </div>
@@ -116,7 +116,7 @@
                     </div>
                 </div>
                 <div class="text-end mt-1">
-                    <button type="button" class="btn btn-link btn-sm text-success fw-bold text-decoration-none p-0" data-bs-toggle="modal" data-bs-target="#modalPlantillaIA">
+                    <button type="button" class="btn btn-link btn-sm text-success fw-bold text-decoration-none p-0 btn-animated" data-bs-toggle="modal" data-bs-target="#modalPlantillaIA">
                         <i class="bi bi-clipboard-check me-1"></i> Copiar plantilla para pedir datos a la IA
                     </button>
                 </div>
@@ -208,11 +208,11 @@
         <!-- ================= VISTA 2: PANEL DE ADMINISTRADOR ================= -->
         <section id="vista-admin" class="d-none">
             <!-- Login por Zona -->
-            <div id="admin-login" class="card-custom p-4 p-md-5 mx-auto text-center" style="max-width: 500px;">
+            <div id="admin-login" class="card-custom login-card-premium p-4 p-md-5 mx-auto text-center" style="max-width: 500px;">
                 <div class="mb-4">
                     <img src="img/logo.jpg" alt="Logo Admin" class="rounded-circle shadow-lg p-1 bg-white border border-success logo-admin" onerror="this.style.display='none'">
                 </div>
-                <h2 class="text-title-green h3 mb-3">Acceso Administrativo por Zona</h2>
+                <h2 class="text-title-green h3 mb-2">Acceso Administrativo por Zona</h2>
                 <p class="text-muted mb-4">Seleccione su zona e introduzca su contraseña de administrador.</p>
 
                 <div class="text-start mb-3">
@@ -221,9 +221,9 @@
                 </div>
                 <div class="text-start mb-4">
                     <label class="form-label fw-bold">Contraseña de Administrador:</label>
-                    <input type="password" id="login-pass" class="form-control bg-light" placeholder="Contraseña de zona">
+                    <input type="password" id="login-pass" class="form-control bg-light" placeholder="Contraseña de zona" onkeydown="if(event.key==='Enter') verificarLogin()">
                 </div>
-                <button onclick="verificarLogin()" class="btn btn-success w-100 btn-animated py-2 fw-bold shadow">
+                <button id="btn-login-admin" onclick="verificarLogin()" class="btn btn-success w-100 btn-animated py-2 fw-bold shadow">
                     <i class="bi bi-box-arrow-in-right me-1"></i> Entrar al Panel
                 </button>
             </div>
@@ -300,9 +300,14 @@
 
                 <!-- Buscador de Iglesias y Filtros Avanzados -->
                 <div class="card-custom p-3 mb-4">
-                    <div class="input-group mb-3">
-                        <span class="input-group-text bg-success text-white"><i class="bi bi-search"></i></span>
-                        <input type="text" id="buscador-iglesias" oninput="filtrarIglesias()" class="form-control" placeholder="Buscar iglesia por nombre, pastor o municipio...">
+                    <div class="search-box-glass d-flex align-items-center mb-3">
+                        <span class="badge bg-success text-white rounded-3 px-3 py-2 me-2">
+                            <i class="bi bi-search"></i>
+                        </span>
+                        <input type="text" id="buscador-iglesias" oninput="onBuscarIglesiasInput()" class="form-control" placeholder="Buscar iglesia por nombre, pastor o municipio...">
+                        <button type="button" id="btn-limpiar-busqueda" onclick="limpiarBusquedaRapida()" class="btn btn-sm btn-outline-secondary btn-animated rounded-pill px-2 d-none" title="Limpiar búsqueda">
+                            <i class="bi bi-x-lg"></i>
+                        </button>
                     </div>
                     <div class="row g-2 align-items-center">
                         <div class="col-md-5">
@@ -322,7 +327,7 @@
                             </select>
                         </div>
                         <div class="col-md-3 text-end d-flex align-items-end justify-content-end pt-3">
-                            <button onclick="limpiarFiltros()" class="btn btn-outline-secondary btn-sm w-100">
+                            <button onclick="limpiarFiltros()" class="btn btn-outline-secondary btn-animated btn-sm w-100">
                                 <i class="bi bi-arrow-counterclockwise me-1"></i> Limpiar Filtros
                             </button>
                         </div>
@@ -410,7 +415,7 @@ NINOS_10_14:
 - Nombre completo</textarea>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-success btn-sm fw-bold" onclick="navigator.clipboard.writeText(document.getElementById('texto-plantilla-ia').value); alert('Plantilla copiada');">
+                    <button type="button" class="btn btn-success btn-animated btn-sm fw-bold" onclick="navigator.clipboard.writeText(document.getElementById('texto-plantilla-ia').value); alert('Plantilla copiada');">
                         <i class="bi bi-clipboard me-1"></i> Copiar Plantilla
                     </button>
                 </div>
@@ -511,7 +516,7 @@ NINOS_10_14:
                         <label class="form-label fw-bold text-dark">Seleccione la Zona Destino:</label>
                         <select id="trasladar-zona-destino" class="form-select form-select-lg fs-6"></select>
                     </div>
-                    <button type="button" id="btn-confirmar-traslado" onclick="confirmarTrasladoZona()" class="btn btn-trasladar w-100 py-2 fw-bold rounded-3 shadow-sm">
+                    <button type="button" id="btn-confirmar-traslado" onclick="confirmarTrasladoZona()" class="btn btn-trasladar btn-animated w-100 py-2 fw-bold rounded-3 shadow-sm">
                         Confirmar Traslado
                     </button>
                 </div>
@@ -586,11 +591,11 @@ NINOS_10_14:
                     </div>
                 </div>
                 <div class="modal-footer bg-light border-0 d-flex justify-content-end gap-2">
-                    <button type="button" class="btn btn-secondary btn-sm fw-bold px-3" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="button" onclick="copiarMensajeWhatsApp()" class="btn btn-outline-success btn-sm fw-bold px-3">
+                    <button type="button" class="btn btn-secondary btn-animated btn-sm fw-bold px-3" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" onclick="copiarMensajeWhatsApp()" class="btn btn-outline-success btn-animated btn-sm fw-bold px-3">
                         <i class="bi bi-clipboard me-1"></i> Copiar
                     </button>
-                    <button type="button" onclick="enviarWhatsAppDirecto()" class="btn btn-whatsapp btn-sm fw-bold px-4">
+                    <button type="button" onclick="enviarWhatsAppDirecto()" class="btn btn-whatsapp btn-animated btn-sm fw-bold px-4">
                         <i class="bi bi-whatsapp me-1"></i> Enviar
                     </button>
                 </div>
