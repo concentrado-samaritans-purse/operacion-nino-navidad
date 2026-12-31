@@ -314,3 +314,21 @@ body {
     0% { background-position: 200% 0; }
     100% { background-position: -200% 0; }
 }
+.qr-toggle-group .btn {
+    padding: 0.65rem 0.75rem;
+    border-width: 2px;
+    transition: all 0.2s ease;
+}
+
+.qr-toggle-group .btn.active {
+    background-color: var(--sp-green);
+    border-color: var(--sp-green-dark);
+    color: #ffffff;
+    box-shadow: 0 6px 14px rgba(25, 135, 84, 0.28);
+}
+
+#log-qr-view .table th,
+#log-qr-view .table td {
+    font-size: 0.92rem;
+    vertical-align: middle;
+}
