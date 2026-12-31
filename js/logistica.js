@@ -31,6 +31,7 @@ let coordinadorActivo = 'general';
 let logIglesias = [];
 let iglesiaLlegadaId = null;
 let iglesiaQRActual = null;
+let datosQRActual = null;
 let balanceoCalculado = new Map();
 let filasExpandidas = new Set();
 let buscarDebounceTimer = null;
@@ -41,10 +42,10 @@ function safeText(v) {
         try { return sanitizarTexto(String(v)); } catch (_) {}
     }
     return String(v)
-        .replace(/&/g, '&')
-        .replace(/</g, '<')
-        .replace(/>/g, '>')
-        .replace(/"/g, '"');
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 }
 
 function safeNorm(v) {
@@ -269,7 +270,7 @@ function sincronizarBalanceoDesdeBD() {
                 balanceado: ig.cajas_balanceadas,
                 delta: ig.cajas_balanceadas - pedido,
                 desglosePedido: dPedido,
-                desgloseBalanceado: null
+                desgloseBalanceado: ig.balanceo_detalle || null
             });
         }
     });
@@ -424,10 +425,22 @@ async function guardarBalanceoEnBD() {
 
     try {
         for (const r of registros) {
-            const { error } = await _supabase
+            const payload = { cajas_balanceadas: r.balanceado };
+            if (r.desgloseBalanceado) {
+                payload.balanceo_detalle = r.desgloseBalanceado;
+            }
+
+            let { error } = await _supabase
                 .from('iglesias')
-                .update({ cajas_balanceadas: r.balanceado })
+                .update(payload)
                 .eq('id', r.id);
+
+            if (error && /balanceo_detalle/i.test(error.message || '')) {
+                ({ error } = await _supabase
+                    .from('iglesias')
+                    .update({ cajas_balanceadas: r.balanceado })
+                    .eq('id', r.id));
+            }
             if (error) throw error;
         }
         alert('Balanceo guardado en Supabase.');
@@ -450,10 +463,17 @@ async function borrarBalanceoAnterior() {
 
     try {
         const ids = objetivo.map(ig => ig.id);
-        const { error } = await _supabase
+        let { error } = await _supabase
             .from('iglesias')
-            .update({ cajas_balanceadas: null })
+            .update({ cajas_balanceadas: null, balanceo_detalle: null })
             .in('id', ids);
+
+        if (error && /balanceo_detalle/i.test(error.message || '')) {
+            ({ error } = await _supabase
+                .from('iglesias')
+                .update({ cajas_balanceadas: null })
+                .in('id', ids));
+        }
         if (error) throw error;
 
         ids.forEach(id => balanceoCalculado.delete(id));
@@ -841,6 +861,220 @@ function abrirModalQR(id) {
     new bootstrap.Modal(document.getElementById('modalQR')).show();
 }
 
+function repartirProporcionalLocal(items, totalObjetivo) {
+    const limpioTotal = Math.max(0, Math.floor(Number(totalObjetivo) || 0));
+    const totalBase = items.reduce((acc, x) => acc + Math.max(0, Number(x.peso) || 0), 0);
+
+    if (!items.length) return new Map();
+    if (totalBase === 0) return new Map(items.map(x => [x.id, 0]));
+
+    const cuotas = items.map(x => {
+        const peso = Math.max(0, Number(x.peso) || 0);
+        const exacto = (peso / totalBase) * limpioTotal;
+        const base = Math.floor(exacto);
+        return { id: x.id, peso, base, resto: exacto - base };
+    });
+
+    let restante = limpioTotal - cuotas.reduce((acc, x) => acc + x.base, 0);
+    const ordenados = [...cuotas].sort((a, b) =>
+        b.resto !== a.resto ? b.resto - a.resto : b.peso - a.peso
+    );
+
+    for (let i = 0; i < ordenados.length && restante > 0; i++) {
+        ordenados[i].base += 1;
+        restante -= 1;
+    }
+
+    return new Map(cuotas.map(x => [x.id, x.base]));
+}
+
+function construirDesgloseBalanceadoQR(ig, companerosZona = []) {
+    const dPed = desglosarNinos(ig.ninos || []);
+    const balTotal = (typeof ig.cajas_balanceadas === 'number' && ig.cajas_balanceadas !== null)
+        ? ig.cajas_balanceadas
+        : dPed.total;
+
+    if (ig.balanceo_detalle && typeof ig.balanceo_detalle === 'object') {
+        const det = ig.balanceo_detalle;
+        const dBal = {
+            ninas_2_4: Number(det.ninas_2_4) || 0,
+            ninos_2_4: Number(det.ninos_2_4) || 0,
+            ninas_5_9: Number(det.ninas_5_9) || 0,
+            ninos_5_9: Number(det.ninos_5_9) || 0,
+            ninas_10_14: Number(det.ninas_10_14) || 0,
+            ninos_10_14: Number(det.ninos_10_14) || 0
+        };
+        dBal.total = CATEGORIAS_LOG.reduce((s, c) => s + dBal[c.key], 0);
+        return { dPed, dBal, balTotal, esEstimado: false };
+    }
+
+    if (balTotal === dPed.total) {
+        return { dPed, dBal: { ...dPed }, balTotal, esEstimado: false };
+    }
+
+    const pool = (Array.isArray(companerosZona) && companerosZona.length > 0)
+        ? companerosZona.map(item => ({
+            id: item.id,
+            desglose: desglosarNinos(item.ninos || []),
+            bal: (typeof item.cajas_balanceadas === 'number' && item.cajas_balanceadas !== null)
+                ? item.cajas_balanceadas
+                : desglosarNinos(item.ninos || []).total
+        }))
+        : [{ id: ig.id, desglose: dPed, bal: balTotal }];
+
+    const totalPedidoPool = pool.reduce((s, p) => s + p.desglose.total, 0);
+    const totalBalPool = pool.reduce((s, p) => s + p.bal, 0);
+
+    const dBal = {
+        ninas_2_4: 0, ninos_2_4: 0,
+        ninas_5_9: 0, ninos_5_9: 0,
+        ninas_10_14: 0, ninos_10_14: 0,
+        total: balTotal
+    };
+
+    if (totalPedidoPool > 0 && dPed.total > 0) {
+        for (const cat of CATEGORIAS_LOG) {
+            const pedidoCatPool = pool.reduce((s, p) => s + (p.desglose[cat.key] || 0), 0);
+            const ratioCat = totalPedidoPool > 0 ? pedidoCatPool / totalPedidoPool : 0;
+            const objetivoCatPool = Math.round(totalBalPool * ratioCat);
+            const mapaCat = repartirProporcionalLocal(
+                pool.map(p => ({ id: p.id, peso: p.desglose[cat.key] || 0 })),
+                objetivoCatPool
+            );
+            dBal[cat.key] = mapaCat.get(ig.id) ?? 0;
+        }
+
+        let diffTotal = balTotal - CATEGORIAS_LOG.reduce((s, c) => s + dBal[c.key], 0);
+        if (diffTotal !== 0) {
+            const ordenCats = [...CATEGORIAS_LOG].sort((a, b) => (dPed[b.key] || 0) - (dPed[a.key] || 0));
+            let i = 0;
+            while (diffTotal !== 0 && ordenCats.length > 0) {
+                const key = ordenCats[i % ordenCats.length].key;
+                if (diffTotal < 0 && dBal[key] > 0) {
+                    dBal[key] -= 1;
+                    diffTotal += 1;
+                } else if (diffTotal > 0) {
+                    dBal[key] += 1;
+                    diffTotal -= 1;
+                }
+                i++;
+                if (i > 500) break;
+            }
+        }
+    }
+
+    dBal.total = CATEGORIAS_LOG.reduce((s, c) => s + dBal[c.key], 0);
+    return { dPed, dBal, balTotal, esEstimado: true };
+}
+
+function renderConcentradoQRHTML(ig, dPed, balTotal) {
+    const totNinas = dPed.ninas_2_4 + dPed.ninas_5_9 + dPed.ninas_10_14;
+    const totNinos = dPed.ninos_2_4 + dPed.ninos_5_9 + dPed.ninos_10_14;
+    const tot24 = dPed.ninas_2_4 + dPed.ninos_2_4;
+    const tot59 = dPed.ninas_5_9 + dPed.ninos_5_9;
+    const tot1014 = dPed.ninas_10_14 + dPed.ninos_10_14;
+    const pedido = dPed.total;
+
+    return `
+        <div class="table-responsive mb-3">
+            <table class="table table-bordered text-center align-middle mb-0 bg-white">
+                <thead class="table-light">
+                    <tr><th>EDAD</th><th>2-4</th><th>5-9</th><th>10-14</th><th>TOT</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td class="fw-bold">NIÑAS</td><td>${dPed.ninas_2_4}</td><td>${dPed.ninas_5_9}</td><td>${dPed.ninas_10_14}</td><td class="fw-bold">${totNinas}</td></tr>
+                    <tr><td class="fw-bold">NIÑOS</td><td>${dPed.ninos_2_4}</td><td>${dPed.ninos_5_9}</td><td>${dPed.ninos_10_14}</td><td class="fw-bold">${totNinos}</td></tr>
+                    <tr><td class="fw-bold">TOTAL</td><td class="fw-bold">${tot24}</td><td class="fw-bold">${tot59}</td><td class="fw-bold">${tot1014}</td><td class="fw-bold">${pedido}</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="p-3 bg-light rounded border">
+            <div><strong>Concentrado original:</strong> ${pedido} (2-4: ${tot24}, 5-9: ${tot59}, 10-14: ${tot1014})</div>
+            <div class="mt-1"><strong>Balanceo asignado:</strong> <span class="badge bg-success">${balTotal} cajas</span></div>
+            <div class="mt-1"><strong>Llegada:</strong> ${ig.llegada_confirmada ? 'Confirmada' : 'Pendiente'}</div>
+        </div>
+    `;
+}
+
+function renderBalanceadoQRHTML(ig, dPed, dBal, balTotal, esEstimado) {
+    const pedidoTotal = dPed.total;
+    const deltaTotal = balTotal - pedidoTotal;
+
+    const resumenTexto = deltaTotal < 0
+        ? `Reducción total de <strong>${Math.abs(deltaTotal)}</strong> cajas respecto al pedido original.`
+        : deltaTotal > 0
+            ? `Incremento total de <strong>+${deltaTotal}</strong> cajas respecto al pedido original.`
+            : `Sin cambios respecto al pedido original (<strong>0</strong> cajas).`;
+
+    const filas = CATEGORIAS_LOG.map(cat => {
+        const pedVal = dPed[cat.key] || 0;
+        const balVal = dBal[cat.key] || 0;
+        const diff = balVal - pedVal;
+        return `
+            <tr>
+                <td class="fw-semibold text-start">${cat.label}</td>
+                <td>${pedVal}</td>
+                <td class="fw-bold text-success">${balVal}</td>
+                <td>${formatearDelta(diff)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    return `
+        <div class="p-3 bg-white rounded-3 border shadow-sm">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                    <span class="badge bg-success">Especificación personalizada</span>
+                    <strong class="ms-1">${safeText(ig.nombre_iglesia)}</strong>
+                </div>
+                <div class="small text-muted">${resumenTexto}</div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered text-center align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="text-start">Grupo (Sexo y Edad)</th>
+                            <th>Pedido</th>
+                            <th>Balanceado</th>
+                            <th>Diferencia / Reducción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filas}
+                        <tr class="table-secondary fw-bold">
+                            <td class="text-start">TOTAL GENERAL</td>
+                            <td>${pedidoTotal}</td>
+                            <td class="text-success">${balTotal}</td>
+                            <td>${formatearDelta(deltaTotal)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            ${esEstimado ? `<div class="form-text mt-2 mb-0">Desglose balanceado calculado proporcionalmente según el total asignado en la zona.</div>` : ''}
+        </div>
+    `;
+}
+
+function alternarVistaQR(vista) {
+    if (!datosQRActual) return;
+    datosQRActual.vistaActiva = vista;
+
+    const btnConc = document.getElementById('btn-qr-vista-concentrado');
+    const btnBal = document.getElementById('btn-qr-vista-balanceado');
+    const contenedor = document.getElementById('qr-contenido-dinamico');
+
+    if (btnConc && btnBal) {
+        btnConc.classList.toggle('active', vista === 'concentrado');
+        btnBal.classList.toggle('active', vista === 'balanceado');
+    }
+
+    if (!contenedor) return;
+    const { ig, dPed, dBal, balTotal, esEstimado } = datosQRActual;
+    contenedor.innerHTML = vista === 'balanceado'
+        ? renderBalanceadoQRHTML(ig, dPed, dBal, balTotal, esEstimado)
+        : renderConcentradoQRHTML(ig, dPed, balTotal);
+}
+
 async function renderVistaPublicaQR(iglesiaId) {
     document.getElementById('log-login').classList.add('d-none');
     document.getElementById('log-panel').classList.add('d-none');
@@ -858,14 +1092,13 @@ async function renderVistaPublicaQR(iglesiaId) {
         return;
     }
 
-    const d = desglosarNinos(ig.ninos || []);
-    const totNinas = d.ninas_2_4 + d.ninas_5_9 + d.ninas_10_14;
-    const totNinos = d.ninos_2_4 + d.ninos_5_9 + d.ninos_10_14;
-    const tot24 = d.ninas_2_4 + d.ninos_2_4;
-    const tot59 = d.ninas_5_9 + d.ninos_5_9;
-    const tot1014 = d.ninas_10_14 + d.ninos_10_14;
-    const pedido = d.total;
-    const bal = ig.cajas_balanceadas ?? pedido;
+    const { data: companerosZona } = await _supabase
+        .from('iglesias')
+        .select('id, zona_id, cajas_balanceadas, ninos(genero, rango_edad)')
+        .eq('zona_id', ig.zona_id);
+
+    const { dPed, dBal, balTotal, esEstimado } = construirDesgloseBalanceadoQR(ig, companerosZona || []);
+    datosQRActual = { ig, dPed, dBal, balTotal, esEstimado, vistaActiva: 'concentrado' };
 
     box.innerHTML = `
         <div class="text-center mb-3">
@@ -877,23 +1110,19 @@ async function renderVistaPublicaQR(iglesiaId) {
         <p class="mb-1 fs-5"><strong>Pastor:</strong> ${safeText(ig.nombre_pastor)}</p>
         <p class="mb-1 fs-5"><strong>Teléfono:</strong> ${safeText(ig.telefono || '')}</p>
         <p class="mb-3 fs-5"><strong>Municipio:</strong> ${safeText(ig.municipio_estado || '')}</p>
-        <div class="table-responsive mb-3">
-            <table class="table table-bordered text-center align-middle mb-0 bg-white">
-                <thead class="table-light">
-                    <tr><th>EDAD</th><th>2-4</th><th>5-9</th><th>10-14</th><th>TOT</th></tr>
-                </thead>
-                <tbody>
-                    <tr><td class="fw-bold">NIÑAS</td><td>${d.ninas_2_4}</td><td>${d.ninas_5_9}</td><td>${d.ninas_10_14}</td><td class="fw-bold">${totNinas}</td></tr>
-                    <tr><td class="fw-bold">NIÑOS</td><td>${d.ninos_2_4}</td><td>${d.ninos_5_9}</td><td>${d.ninos_10_14}</td><td class="fw-bold">${totNinos}</td></tr>
-                    <tr><td class="fw-bold">TOTAL</td><td class="fw-bold">${tot24}</td><td class="fw-bold">${tot59}</td><td class="fw-bold">${tot1014}</td><td class="fw-bold">${pedido}</td></tr>
-                </tbody>
-            </table>
+
+        <div class="btn-group w-100 mb-3 qr-toggle-group" role="group" aria-label="Selector de resumen QR">
+            <button type="button" id="btn-qr-vista-concentrado" class="btn btn-outline-success fw-bold active" onclick="alternarVistaQR('concentrado')">
+                <i class="bi bi-table me-1"></i> Resumen de concentrado
+            </button>
+            <button type="button" id="btn-qr-vista-balanceado" class="btn btn-outline-success fw-bold" onclick="alternarVistaQR('balanceado')">
+                <i class="bi bi-scales me-1"></i> Concentrado balanceado
+            </button>
         </div>
-        <div class="p-3 bg-light rounded border mb-0">
-            <div><strong>Concentrado original:</strong> ${pedido} (2-4: ${tot24}, 5-9: ${tot59}, 10-14: ${tot1014})</div>
-            <div class="mt-1"><strong>Balanceo asignado:</strong> <span class="badge bg-success">${bal} cajas</span></div>
-            <div class="mt-1"><strong>Llegada:</strong> ${ig.llegada_confirmada ? 'Confirmada' : 'Pendiente'}</div>
-        </div>
+
+        <div id="qr-contenido-dinamico"></div>
         ${ig.evidencia_url ? `<img src="${safeText(ig.evidencia_url)}" class="img-fluid rounded mt-3" alt="Evidencia">` : ''}
     `;
+
+    alternarVistaQR('concentrado');
 }
